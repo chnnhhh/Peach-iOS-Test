@@ -71,33 +71,58 @@ final class PeachImageCache {
     }
 }
 
+extension View {
+    /// Matches Peach Web's `body.censor img` filter: `blur(30px) saturate(0.3) brightness(0.6)`.
+    /// Uses linear RGB multiplication (`0.6`) so shadows stay soft rather than crushing to black.
+    @ViewBuilder
+    func sfwBlur(_ active: Bool, radius: CGFloat = 26) -> some View {
+        if active {
+            self
+                .blur(radius: radius, opaque: true)
+                .saturation(0.3)
+                .colorMultiply(Color(white: 0.6))
+        } else {
+            self
+        }
+    }
+}
+
 struct RemoteImage: View {
     let url: URL?
     var contentMode: ContentMode = .fill
+    var sfwRadius: CGFloat = 24
 
     @State private var image: UIImage?
 
+    @EnvironmentObject private var preferences: Preferences
+
     var body: some View {
-        ZStack {
-            Rectangle().fill(Color.white.opacity(0.07))
-            if let image {
-                Image(uiImage: image)
-                    .resizable()
-                    .aspectRatio(contentMode: contentMode)
+        Color.clear
+            .background(Color.white.opacity(0.07))
+            .overlay {
+                if let image {
+                    ZStack {
+                        PeachTheme.surface
+                        Image(uiImage: image)
+                            .resizable()
+                            .aspectRatio(contentMode: contentMode)
+                    }
+                    .sfwBlur(preferences.sfw, radius: sfwRadius)
                     .transition(.opacity)
-            } else {
-                Image(systemName: "film")
-                    .font(.title2)
-                    .foregroundStyle(.white.opacity(0.3))
+                } else {
+                    Image(systemName: "film")
+                        .font(.title2)
+                        .foregroundStyle(.white.opacity(0.3))
+                }
             }
-        }
-        .clipped()
-        .task(id: url) {
-            image = nil
-            guard let url else { return }
-            let loaded = await PeachImageCache.shared.image(for: url)
-            guard !Task.isCancelled else { return }
-            image = loaded
-        }
+            .clipped()
+            .accessibilityIdentifier(preferences.sfw ? "sfw.blurred" : "artwork.image")
+            .task(id: url) {
+                image = nil
+                guard let url else { return }
+                let loaded = await PeachImageCache.shared.image(for: url)
+                guard !Task.isCancelled else { return }
+                image = loaded
+            }
     }
 }

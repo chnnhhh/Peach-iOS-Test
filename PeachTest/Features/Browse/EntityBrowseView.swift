@@ -72,7 +72,7 @@ struct EntityBrowseView: View {
                         }
                     }
                     .padding(.horizontal, 20)
-                    .padding(.bottom, 100)
+                    .padding(.bottom, 16)
                 }
                 .refreshable { await load() }
             }
@@ -159,40 +159,43 @@ struct EntityDetailView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                header
-                if let entity, !entity.tags.isEmpty, filtersInPlace || (!loading && error == nil) {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 7) {
-                            ForEach(entity.tags) { tag in
-                                tagChip(tag)
+        GeometryReader { viewport in
+            let columnCount = CatalogGridLayout.columnCount(width: viewport.size.width, density: .dense)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    header
+                    if let entity, !entity.tags.isEmpty, filtersInPlace || (!loading && error == nil) {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 7) {
+                                ForEach(entity.tags) { tag in
+                                    tagChip(tag)
+                                }
+                            }
+                        }
+                    }
+                    if loading {
+                        ProgressView().tint(PeachTheme.coral).frame(maxWidth: .infinity).padding(.top, 40)
+                    } else if let error {
+                        Text(error).font(.footnote).foregroundStyle(PeachTheme.coral)
+                    } else if filtersInPlace, selectedTag != nil, items.isEmpty {
+                        Text("没有符合此标签的作品")
+                            .font(.footnote).foregroundStyle(.white.opacity(0.6))
+                    } else {
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: columnCount), spacing: 18) {
+                            ForEach(items) { item in
+                                NavigationLink {
+                                    ItemDetailView(item: item, api: api, tagScope: route)
+                                } label: {
+                                    PeachCard(item: item, api: api)
+                                }
+                                .buttonStyle(.plain)
                             }
                         }
                     }
                 }
-                if loading {
-                    ProgressView().tint(PeachTheme.coral).frame(maxWidth: .infinity).padding(.top, 40)
-                } else if let error {
-                    Text(error).font(.footnote).foregroundStyle(PeachTheme.coral)
-                } else if filtersInPlace, selectedTag != nil, items.isEmpty {
-                    Text("没有符合此标签的作品")
-                        .font(.footnote).foregroundStyle(.white.opacity(0.6))
-                } else {
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 18) {
-                        ForEach(items) { item in
-                            NavigationLink {
-                                ItemDetailView(item: item, api: api, tagScope: route)
-                            } label: {
-                                PeachCard(item: item, api: api)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 40)
             }
-            .padding(.horizontal, 20)
-            .padding(.bottom, 40)
         }
         .background(PeachTheme.background.ignoresSafeArea())
         .navigationBarTitleDisplayMode(.inline)

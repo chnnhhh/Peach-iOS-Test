@@ -91,6 +91,7 @@ struct PreviewFilmstrip: View {
     let item: PeachItem
     let playbackPresented: Bool
     @Environment(\.scenePhase) private var scenePhase
+    @EnvironmentObject private var preferences: Preferences
     @State private var times: [Double] = []
     @State private var error: String?
     @State private var selected = 0
@@ -184,7 +185,12 @@ struct PreviewFilmstrip: View {
                 ZStack {
                     PeachTheme.surface
                     switch frames[request.key] {
-                    case .image(let image): Image(uiImage: image).resizable().scaledToFit()
+                    case .image(let image):
+                        ZStack {
+                            PeachTheme.surface
+                            Image(uiImage: image).resizable().scaledToFit()
+                        }
+                        .sfwBlur(preferences.sfw, radius: 22)
                     case .failed(let error):
                         Image(systemName: "photo.badge.exclamationmark").foregroundStyle(.secondary)
                             .accessibilityLabel("原图读取失败，点按重试").accessibilityHint(error)
@@ -257,6 +263,7 @@ struct PreviewFilmstrip: View {
                     if zoomed { zoomedIndices.insert(index) }
                     else { zoomedIndices.remove(index) }
                 }
+                .sfwBlur(preferences.sfw, radius: 30)
             case .failed(let error):
                 Button("原图读取失败，重试") { retry(request) }.accessibilityHint(error)
             case nil:

@@ -4,12 +4,21 @@ struct AccountHubView: View {
     let api: PeachAPI
     @ObservedObject var session: PeachSession
     let libraryCount: Int
+    @EnvironmentObject private var preferences: Preferences
     @EnvironmentObject private var offlinePreviews: OfflinePreviewScan
     @State private var clearingCache = false
     @State private var cacheNotice: String?
 
     var body: some View {
         List {
+            Section {
+                Toggle(isOn: $preferences.sfw) {
+                    Label("SFW 模式", systemImage: preferences.sfw ? "eye.slash.fill" : "eye")
+                }
+                .accessibilityIdentifier("account.sfw")
+            } footer: {
+                Text("模糊封面、头像和预览，停止自动预览。文字和手动播放的视频仍会显示。")
+            }
             Section("个人记录") {
                 NavigationLink(value: AccountRoute.stats) {
                     Label("统计与观看历史", systemImage: "chart.bar.xaxis")
@@ -59,7 +68,6 @@ struct AccountHubView: View {
         .scrollContentBackground(.hidden)
         .background(PeachTheme.background)
         .foregroundStyle(.white)
-        .padding(.bottom, 70)
         .task(id: api.baseURL) { await offlinePreviews.refreshSize(for: api) }
         .navigationTitle("我的")
         .navigationBarTitleDisplayMode(.inline)

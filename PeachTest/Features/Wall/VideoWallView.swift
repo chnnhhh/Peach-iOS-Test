@@ -218,14 +218,21 @@ private struct WallArtwork: View {
     let image: WallImage
     let ratio: CGFloat
     @State private var thumbnail: UIImage?
+    @EnvironmentObject private var preferences: Preferences
+
     var body: some View {
         GeometryReader { proxy in
             ZStack {
                 Color.black
                 if image == .thumbnail, let thumbnail {
                     Image(uiImage: thumbnail).resizable().scaledToFill()
-                } else if ratio < 1 { CoverPoster(item: item, api: api) }
-                else { RemoteImage(url: api.coverURL(code: item.coverKey.isEmpty ? item.displayNumber : item.coverKey)) }
+                        .frame(width: proxy.size.width, height: proxy.size.height)
+                        .sfwBlur(preferences.sfw, radius: 26)
+                } else if ratio < 1 {
+                    CoverPoster(item: item, api: api)
+                } else {
+                    RemoteImage(url: api.coverURL(code: item.coverKey.isEmpty ? item.displayNumber : item.coverKey), sfwRadius: 26)
+                }
             }.frame(width: proxy.size.width, height: proxy.size.height).clipped()
         }
         .task(id: "\(item.id):\(image.rawValue)") {

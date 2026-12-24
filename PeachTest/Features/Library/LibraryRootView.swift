@@ -19,6 +19,8 @@ struct LibraryRootView: View {
     let api: PeachAPI
     @ObservedObject var session: PeachSession
     @EnvironmentObject private var preferences: Preferences
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @StateObject private var model = LibraryModel()
     @State private var libraries: [PeachLibrary] = []
     @State private var showFilter = false
@@ -38,24 +40,33 @@ struct LibraryRootView: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            ZStack(alignment: .top) {
-                PeachTheme.background.ignoresSafeArea()
-                VStack(spacing: 0) {
-                    header
-                    if tab == .library {
-                        filterBar
-                        searchBar
-                        content
-                    } else if tab == .browse {
-                        EntityBrowseView(api: api)
-                    } else {
-                        AccountHubView(api: api, session: session, libraryCount: libraries.count)
+            GeometryReader { geometry in
+                let rail = navigationRail(in: geometry)
+                HStack(spacing: 0) {
+                    VStack(spacing: 0) {
+                        header
+                        if tab == .library {
+                            filterBar
+                            searchBar
+                            content
+                        } else if tab == .browse {
+                            EntityBrowseView(api: api)
+                        } else {
+                            AccountHubView(api: api, session: session, libraryCount: libraries.count)
+                        }
+                        if rail == nil { bottomBar }
                     }
-                    bottomBar
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    if let rail {
+                        sideBar
+                            .frame(width: rail.width)
+                            .padding(.top, rail.centerY - NavigationRailLayout.height / 2)
+                            .frame(maxHeight: .infinity, alignment: .top)
+                    }
                 }
-                // The bar already occupies the bottom edge; don't reserve the home inset again.
-                .ignoresSafeArea(.container, edges: .bottom)
+                .ignoresSafeArea(.container, edges: rail == nil ? .bottom : .trailing)
             }
+            .background(PeachTheme.background.ignoresSafeArea())
             .navigationBarHidden(true)
             .toolbar(.hidden, for: .navigationBar)
             .task {
@@ -96,6 +107,7 @@ struct LibraryRootView: View {
         .onChange(of: showWall) { _, _ in schedulePreview() }
         .onChange(of: showImmersive) { _, _ in schedulePreview() }
         .onChange(of: showFilter) { _, _ in schedulePreview() }
+        .onChange(of: preferences.sfw) { schedulePreview() }
         .onChange(of: preferences.density) { _, _ in schedulePreview() }
         .onChange(of: playbackSessions.retained?.id) { _, _ in schedulePreview() }
         .onChange(of: scenePhase) { _, _ in schedulePreview() }
@@ -222,30 +234,44 @@ struct LibraryRootView: View {
 
     private var searchBar: some View {
         VStack(spacing: 6) {
-            HStack(spacing: 9) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(.white.opacity(0.35))
-            TextField("搜索片名、番号、演员、标签", text: $searchText)
-                .font(.subheadline)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .submitLabel(.search)
-                .foregroundStyle(.white)
-                .onSubmit { applySearch() }
-                .accessibilityIdentifier("library.search")
-            if !searchText.isEmpty {
-                Button { searchText = ""; applySearch() } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.white.opacity(0.3))
+            HStack(spacing: 8) {
+                HStack(spacing: 9) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.35))
+                    TextField("搜索片名、番号、演员、标签", text: $searchText)
+                        .font(.subheadline)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .submitLabel(.search)
+                        .foregroundStyle(.white)
+                        .onSubmit { applySearch() }
+                        .accessibilityIdentifier("library.search")
+                    if !searchText.isEmpty {
+                        Button { searchText = ""; applySearch() } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(.white.opacity(0.3))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .frame(height: 40)
+                .background(PeachTheme.field, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(PeachTheme.line))
+                Button { preferences.sfw.toggle() } label: {
+                    Image(systemName: preferences.sfw ? "eye.slash.fill" : "eye")
+                        .font(.system(size: 17, weight: .medium))
+                        .foregroundStyle(preferences.sfw ? PeachTheme.coral : .white.opacity(0.75))
+                        .frame(width: 44, height: 44)
+                        .background(preferences.sfw ? PeachTheme.coral.opacity(0.14) : PeachTheme.field,
+                                    in: RoundedRectangle(cornerRadius: 12))
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("SFW 模式")
+                .accessibilityValue(preferences.sfw ? "已开启" : "已关闭")
+                .accessibilityIdentifier("library.sfw")
             }
-            }
-            .padding(.horizontal, 12)
-            .frame(height: 40)
-            .background(PeachTheme.field, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(PeachTheme.line))
             .padding(.horizontal, 20)
             if !history.isEmpty, model.filter.query.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -272,13 +298,10 @@ struct LibraryRootView: View {
         .padding(.bottom, 10)
     }
 
-    private var columns: [GridItem] {
-        if preferences.density == .big {
-            return [GridItem(.flexible(), spacing: 12)]
-        }
-        // Peach's two density steps are 336px and 168px tiles. On a phone that
-        // is one column versus two, not three.
-        return [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
+    private func columns(for width: CGFloat) -> [GridItem] {
+        let count = CatalogGridLayout.columnCount(width: width, density: preferences.density)
+        let spacing: CGFloat = preferences.density == .big ? 12 : 10
+        return Array(repeating: GridItem(.flexible(), spacing: spacing), count: count)
     }
 
     private var content: some View {
@@ -288,10 +311,10 @@ struct LibraryRootView: View {
                 emptyState
                     .frame(maxWidth: .infinity, minHeight: 380)
             } else {
-                LazyVGrid(columns: columns, spacing: preferences.density == .big ? 22 : 14) {
+                LazyVGrid(columns: columns(for: viewport.size.width), spacing: preferences.density == .big ? 22 : 14) {
                     ForEach(model.items) { item in
                         NavigationLink(value: item) {
-                            PeachCard(item: item, api: api, density: preferences.density, portrait: true, previewing: previewID == item.id)
+                            PeachCard(item: item, api: api, density: preferences.density, portrait: true, previewing: !preferences.sfw && previewID == item.id)
                         }
                         .buttonStyle(.plain)
                         .task { await model.loadMoreIfNeeded(current: item) }
@@ -314,7 +337,7 @@ struct LibraryRootView: View {
     }
 
     private func schedulePreview() {
-        guard tab == .library, path.isEmpty, !showFilter, !showWall, !showImmersive,
+        guard !preferences.sfw, tab == .library, path.isEmpty, !showFilter, !showWall, !showImmersive,
               preferences.density == .big, scenePhase == .active, playbackSessions.retained == nil else {
             stopPreview()
             return
@@ -389,25 +412,57 @@ struct LibraryRootView: View {
         }
     }
 
-    private var bottomBar: some View {
-        HStack(spacing: 0) {
-            ForEach(RootTab.allCases) { item in
-                Button {
-                    withAnimation(.easeInOut(duration: 0.18)) { tab = item }
-                } label: {
-                    VStack(spacing: 4) {
-                        Image(systemName: item.icon)
-                            .font(.system(size: 19, weight: .semibold))
-                        Text(item.rawValue)
-                            .font(.system(size: 10, weight: .medium))
-                    }
-                    .foregroundStyle(tab == item ? PeachTheme.coral : .white.opacity(0.42))
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 48)
-                }
-                .buttonStyle(.plain)
+    private func navigationRail(in geometry: GeometryProxy) -> NavigationRailLayout? {
+        var obstructions: [CGRect] = []
+        if #available(iOS 27.1, *) {
+            obstructions = geometry.reservedRegions(kind: .occlusion).map { region in
+                let frame = region.frame
+                let margins = region.margins
+                return CGRect(x: frame.minX - margins.leading, y: frame.minY - margins.top,
+                              width: frame.width + margins.leading + margins.trailing,
+                              height: frame.height + margins.top + margins.bottom)
             }
         }
+        return NavigationRailLayout(size: geometry.size, trailing: geometry.safeAreaInsets.trailing,
+                                    regular: horizontalSizeClass == .regular && verticalSizeClass == .regular,
+                                    obstructions: obstructions)
+    }
+
+    private func tabButtons(vertical: Bool) -> some View {
+        ForEach(RootTab.allCases) { item in
+            let selected = tab == item
+            Button {
+                withAnimation(.easeInOut(duration: 0.18)) { tab = item }
+            } label: {
+                VStack(spacing: 4) {
+                    Image(systemName: item.icon)
+                        .font(.system(size: 19, weight: .semibold))
+                    Text(item.rawValue)
+                        .font(.system(size: vertical ? 11 : 10, weight: .medium))
+                }
+                .foregroundStyle(selected ? PeachTheme.coral : .white.opacity(0.6))
+                .frame(maxWidth: .infinity)
+                .frame(height: vertical ? NavigationRailLayout.buttonHeight : 48)
+                .background(vertical && selected ? PeachTheme.coral.opacity(0.14) : .clear,
+                            in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityIdentifier("tab." + item.rawValue)
+        }
+    }
+
+    private var sideBar: some View {
+        VStack(spacing: NavigationRailLayout.spacing) { tabButtons(vertical: true) }
+            .padding(NavigationRailLayout.inset)
+            .frame(width: 64, height: NavigationRailLayout.height)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(PeachTheme.line))
+    }
+
+    private var bottomBar: some View {
+        HStack(spacing: 0) { tabButtons(vertical: false) }
         .padding(.horizontal, 30)
         .padding(.vertical, 6)
         .background(.ultraThinMaterial, ignoresSafeAreaEdges: [])

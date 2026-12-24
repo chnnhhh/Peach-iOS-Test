@@ -4,6 +4,7 @@ struct ItemDetailView: View {
     let item: PeachItem
     let api: PeachAPI
     let tagScope: EntityRoute?
+    @EnvironmentObject private var preferences: Preferences
     @StateObject private var model: ItemDetailModel
     @State private var playerPresented = false
     @State private var toast: String?
@@ -55,7 +56,7 @@ struct ItemDetailView: View {
 
     private var hero: some View {
         ZStack(alignment: .bottom) {
-            RemoteImage(url: coverURL)
+            RemoteImage(url: coverURL, sfwRadius: 30)
                 .aspectRatio(16 / 9, contentMode: .fit)
             LinearGradient(colors: [.clear, PeachTheme.background], startPoint: .center, endPoint: .bottom)
                 .allowsHitTesting(false)

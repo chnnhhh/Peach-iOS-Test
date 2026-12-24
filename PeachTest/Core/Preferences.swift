@@ -7,12 +7,16 @@ import SwiftUI
 @MainActor
 final class Preferences: ObservableObject {
     private enum Key {
+        static let sfw = "peach.sfw"
         static let density = "peach.density"
         static let wallImage = "peach.wall.image"
         static let wallMuted = "peach.wall.muted"
         static let seekSeconds = "peach.seek.seconds"
     }
 
+    @Published var sfw: Bool {
+        didSet { defaults.set(sfw, forKey: Key.sfw) }
+    }
     @Published var density: PeachDensity {
         didSet { defaults.set(density.rawValue, forKey: Key.density) }
     }
@@ -29,6 +33,7 @@ final class Preferences: ObservableObject {
     private let defaults = UserDefaults.standard
 
     init() {
+        sfw = defaults.bool(forKey: Key.sfw)
         density = PeachDensity(rawValue: defaults.string(forKey: Key.density) ?? "") ?? .big
         wallImage = WallImage(rawValue: defaults.string(forKey: Key.wallImage) ?? "") ?? .cover
         // The web wall mounts the normal stage player on a user click, so it

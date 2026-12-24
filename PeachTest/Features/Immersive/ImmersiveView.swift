@@ -29,7 +29,28 @@ struct ImmersiveView: View {
 
     private var fullscreen: Bool { verticalSizeClass == .compact }
 
+    @EnvironmentObject private var preferences: Preferences
+    @State private var confirmedPlayback = false
+
     var body: some View {
+        if preferences.sfw && !confirmedPlayback {
+            ContentUnavailableView {
+                Label("SFW 模式已开启", systemImage: "eye.slash")
+            } description: {
+                Text("进入沉浸模式后，视频会自动播放。")
+            } actions: {
+                Button("继续播放") { confirmedPlayback = true }
+                    .buttonStyle(.borderedProminent)
+                Button("返回") { dismiss() }
+                    .accessibilityIdentifier("sfw.cancelPlayback")
+            }
+            .tint(PeachTheme.coral)
+        } else {
+            player
+        }
+    }
+
+    private var player: some View {
         ZStack {
             Color.black.ignoresSafeArea()
             if loading {

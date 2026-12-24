@@ -24,16 +24,22 @@ struct CoverPoster: View {
                             thumb: 0, version: item.coverVersion)
     }
 
+    @EnvironmentObject private var preferences: Preferences
+
     var body: some View {
         GeometryReader { geometry in
             ZStack {
                 PeachTheme.surface
                 if let source, let front {
-                    Image(uiImage: source).resizable().scaledToFill()
-                        .frame(width: geometry.size.width, height: geometry.size.height)
-                        .blur(radius: 18).opacity(0.4)
-                    Image(uiImage: front).resizable().scaledToFit()
-                        .frame(width: geometry.size.width, height: geometry.size.height)
+                    ZStack {
+                        PeachTheme.surface
+                        Image(uiImage: source).resizable().scaledToFill()
+                            .frame(width: geometry.size.width, height: geometry.size.height)
+                            .blur(radius: 18).opacity(0.4)
+                        Image(uiImage: front).resizable().scaledToFit()
+                            .frame(width: geometry.size.width, height: geometry.size.height)
+                    }
+                    .sfwBlur(preferences.sfw, radius: 30)
                 } else {
                     Image(systemName: "film").font(.largeTitle).foregroundStyle(.white.opacity(0.3))
                 }
