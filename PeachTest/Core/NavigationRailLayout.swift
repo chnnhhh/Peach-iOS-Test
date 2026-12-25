@@ -34,28 +34,43 @@ struct NavigationRailLayout {
     }
 }
 
-/// Positions a floating circular back/close button in the upper-right thumb
-/// zone, directly underneath any Duo side status or camera occlusion.
+/// Positions a floating circular back/close button in full-window coordinates
+/// (`GeometryReader` with `.ignoresSafeArea()`), aligned horizontally with the
+/// Duo top-right status/signal occlusion and placed cleanly underneath it.
 struct RightBackButtonLayout: Equatable, Sendable {
-    let topOffset: CGFloat
-    let railWidth: CGFloat
+    let centerX: CGFloat
+    let centerY: CGFloat
     static let diameter: CGFloat = 46
+    static let occlusionGap: CGFloat = 14
 
-    init?(size: CGSize, trailing: CGFloat, regular: Bool, obstructions: [CGRect], alwaysUseRight: Bool = false) {
-        guard alwaysUseRight || trailing >= 60 || (regular && size.width >= 600) || size.width >= 600 else {
+    init?(
+        windowSize: CGSize,
+        trailing: CGFloat,
+        topSafeArea: CGFloat,
+        regular: Bool,
+        obstructions: [CGRect],
+        alwaysUseRight: Bool = false
+    ) {
+        let contentWidth = max(0, windowSize.width - trailing)
+        guard alwaysUseRight || trailing >= 60 || (regular && contentWidth >= 600) || windowSize.width >= 600 else {
             return nil
         }
-        railWidth = max(72, trailing)
-        let edge = size.width + trailing
-        let left = edge - railWidth
-        let topOcclusion = obstructions
-            .filter { $0.maxX > left && $0.minX < edge && $0.minY < max(size.height * 0.45, 240) }
-            .map(\.maxY)
-            .max()
-        if let occlusionBottom = topOcclusion {
-            topOffset = occlusionBottom + 12
+        let stripWidth = max(72, trailing)
+        let rightZoneMinX = windowSize.width - stripWidth - 20
+        let topRightOcclusions = obstructions.filter {
+            $0.width > 0 && $0.height > 0
+                && $0.maxX > rightZoneMinX
+                && $0.minX < windowSize.width
+                && $0.minY < max(windowSize.height * 0.45, 240)
+        }
+        if let union = topRightOcclusions.reduce(CGRect?.none, { acc, rect in acc?.union(rect) ?? rect }) {
+            centerX = min(max(Self.diameter / 2 + 8, union.midX), windowSize.width - Self.diameter / 2 - 8)
+            centerY = union.maxY + Self.occlusionGap + Self.diameter / 2
         } else {
-            topOffset = 12
+            // Fallback when status bar is hidden (e.g. fullscreen player) or no occlusion is reported.
+            let rightInset = trailing >= 60 ? trailing / 2 : 36
+            centerX = windowSize.width - rightInset
+            centerY = max(topSafeArea, 14) + 12 + Self.diameter / 2
         }
     }
 }

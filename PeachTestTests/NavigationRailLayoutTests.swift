@@ -47,51 +47,56 @@ final class NavigationRailLayoutTests: XCTestCase {
     }
 
     func testRightBackButtonLayoutFollowsDuoStatusOcclusionAndWidePosture() throws {
-        // Folded Duo outer screen with top-right status/Wi-Fi occlusion
+        // Folded Duo outer screen (full window 466x678, trailing 81) with top-right status/Wi-Fi occlusion
         let folded = try XCTUnwrap(RightBackButtonLayout(
-            size: CGSize(width: 385, height: 678),
+            windowSize: CGSize(width: 466, height: 678),
             trailing: 81,
+            topSafeArea: 0,
             regular: false,
             obstructions: [CGRect(x: 390, y: 0, width: 64, height: 170)]
         ))
-        XCTAssertEqual(folded.railWidth, 81)
-        XCTAssertEqual(folded.topOffset, 182)
+        XCTAssertEqual(folded.centerX, 422)
+        XCTAssertEqual(folded.centerY, 170 + RightBackButtonLayout.occlusionGap + RightBackButtonLayout.diameter / 2)
 
-        // Unfolded Duo inner screen with top-right status occlusion
+        // Unfolded Duo inner screen (full window 960x669, trailing 81) with top-right status occlusion
         let unfoldedWithOcclusion = try XCTUnwrap(RightBackButtonLayout(
-            size: CGSize(width: 879, height: 669),
+            windowSize: CGSize(width: 960, height: 669),
             trailing: 81,
+            topSafeArea: 54,
             regular: true,
-            obstructions: [CGRect(x: 885, y: 0, width: 64, height: 156)]
+            obstructions: [CGRect(x: 885, y: 12, width: 64, height: 144)]
         ))
-        XCTAssertEqual(unfoldedWithOcclusion.railWidth, 81)
-        XCTAssertEqual(unfoldedWithOcclusion.topOffset, 168)
+        XCTAssertEqual(unfoldedWithOcclusion.centerX, 917)
+        XCTAssertEqual(unfoldedWithOcclusion.centerY, 156 + RightBackButtonLayout.occlusionGap + RightBackButtonLayout.diameter / 2)
 
         // Unfolded Duo / wide screen with status bar hidden (no occlusion)
         let unfoldedNoOcclusion = try XCTUnwrap(RightBackButtonLayout(
-            size: CGSize(width: 951, height: 669),
+            windowSize: CGSize(width: 951, height: 669),
             trailing: 0,
+            topSafeArea: 0,
             regular: true,
             obstructions: []
         ))
-        XCTAssertEqual(unfoldedNoOcclusion.railWidth, 72)
-        XCTAssertEqual(unfoldedNoOcclusion.topOffset, 12)
+        XCTAssertEqual(unfoldedNoOcclusion.centerX, 915)
+        XCTAssertEqual(unfoldedNoOcclusion.centerY, 14 + 12 + RightBackButtonLayout.diameter / 2)
 
         // Standard narrow iPhone keeps default nav back unless alwaysUseRight is set
         XCTAssertNil(RightBackButtonLayout(
-            size: CGSize(width: 390, height: 844),
+            windowSize: CGSize(width: 390, height: 844),
             trailing: 0,
+            topSafeArea: 59,
             regular: false,
             obstructions: []
         ))
         let forced = try XCTUnwrap(RightBackButtonLayout(
-            size: CGSize(width: 390, height: 844),
+            windowSize: CGSize(width: 390, height: 844),
             trailing: 0,
+            topSafeArea: 59,
             regular: false,
             obstructions: [],
             alwaysUseRight: true
         ))
-        XCTAssertEqual(forced.railWidth, 72)
-        XCTAssertEqual(forced.topOffset, 12)
+        XCTAssertEqual(forced.centerX, 354)
+        XCTAssertEqual(forced.centerY, 59 + 12 + RightBackButtonLayout.diameter / 2)
     }
 }
