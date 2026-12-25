@@ -33,8 +33,6 @@ struct LibraryRootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject private var playbackSessions = PlaybackSessions.shared
     @State private var previewID: Int?
-    @State private var pendingPreviewID: Int?
-    @State private var dwellTask: Task<Void, Never>?
     @State private var previewBounds: [Int: CGRect] = [:]
     @State private var previewViewport = CGSize.zero
 
@@ -102,15 +100,16 @@ struct LibraryRootView: View {
             }
         }
         .tint(PeachTheme.coral)
-        .onChange(of: path.count) { _, _ in schedulePreview() }
-        .onChange(of: tab) { _, _ in schedulePreview() }
-        .onChange(of: showWall) { _, _ in schedulePreview() }
-        .onChange(of: showImmersive) { _, _ in schedulePreview() }
-        .onChange(of: showFilter) { _, _ in schedulePreview() }
-        .onChange(of: preferences.sfw) { schedulePreview() }
-        .onChange(of: preferences.density) { _, _ in schedulePreview() }
-        .onChange(of: playbackSessions.retained?.id) { _, _ in schedulePreview() }
-        .onChange(of: scenePhase) { _, _ in schedulePreview() }
+        .onChange(of: path.count) { _, _ in validateActivePreview() }
+        .onChange(of: tab) { _, _ in validateActivePreview() }
+        .onChange(of: showWall) { _, _ in validateActivePreview() }
+        .onChange(of: showImmersive) { _, _ in validateActivePreview() }
+        .onChange(of: showFilter) { _, _ in validateActivePreview() }
+        .onChange(of: preferences.sfw) { validateActivePreview() }
+        .onChange(of: preferences.density) { _, _ in validateActivePreview() }
+        .onChange(of: model.filter) { _, _ in stopPreview() }
+        .onChange(of: playbackSessions.retained?.id) { _, _ in validateActivePreview() }
+        .onChange(of: scenePhase) { _, _ in validateActivePreview() }
         .onDisappear { stopPreview() }
     }
 
@@ -136,21 +135,22 @@ struct LibraryRootView: View {
                 }
                 .accessibilityLabel("进入沉浸模式")
                 Button { showWall = true } label: {
-                    Image(systemName: "square.grid.3x2")
+                    Image(systemName: "photo.on.rectangle.angled")
                         .font(.system(size: 18))
-                        .foregroundStyle(.white.opacity(0.8))
+                        .foregroundStyle(.white.opacity(0.85))
                         .frame(width: 34, height: 38)
                 }
                 .accessibilityLabel("进入播放墙")
                 Button {
+                    stopPreview()
                     preferences.density = preferences.density == .big ? .dense : .big
                 } label: {
-                    Image(systemName: preferences.density == .big ? "rectangle.grid.2x2" : "square.grid.2x2")
+                    Image(systemName: preferences.density == .big ? "rectangle.split.2x1" : "square.grid.3x3")
                         .font(.system(size: 18))
-                        .foregroundStyle(.white.opacity(0.8))
+                        .foregroundStyle(.white.opacity(0.85))
                         .frame(width: 34, height: 38)
                 }
-                .accessibilityLabel(preferences.density == .big ? "切换为小图" : "切换为大图")
+                .accessibilityLabel(preferences.density == .big ? "切换为四列小图" : "切换为两列大图")
                 Button { showFilter = true } label: {
                     Image(systemName: model.filter.hasActiveFilter ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
                         .font(.system(size: 19))
@@ -313,11 +313,22 @@ struct LibraryRootView: View {
             } else {
                 LazyVGrid(columns: columns(for: viewport.size.width), spacing: preferences.density == .big ? 22 : 14) {
                     ForEach(model.items) { item in
-                        NavigationLink(value: item) {
-                            PeachCard(item: item, api: api, density: preferences.density, portrait: true, previewing: !preferences.sfw && previewID == item.id)
+                        Button {
+                            handleCardTap(item)
+                        } label: {
+                            PeachCard(
+                                item: item,
+                                api: api,
+                                density: preferences.density,
+                                portrait: true,
+                                previewing: preferences.density == .big && !preferences.sfw && previewID == item.id
+                            )
                         }
                         .buttonStyle(.plain)
                         .task { await model.loadMoreIfNeeded(current: item) }
+                        .onDisappear {
+                            if previewID == item.id { stopPreview() }
+                        }
                     }
                 }
                 .padding(.horizontal, 20)
@@ -330,55 +341,50 @@ struct LibraryRootView: View {
         }
         .coordinateSpace(name: "libraryViewport")
         .onPreferenceChange(PreviewBoundsKey.self) { bounds in
-            previewBounds = bounds; previewViewport = viewport.size; schedulePreview()
+            previewBounds = bounds
+            previewViewport = viewport.size
+            validateActivePreview()
         }
         .refreshable { stopPreview(); await model.reload() }
         }
     }
 
-    private func schedulePreview() {
+    private func handleCardTap(_ item: PeachItem) {
+        switch CatalogPreviewPolicy.actionOnTap(
+            itemID: item.id,
+            canPreview: item.canPreviewVideo,
+            density: preferences.density,
+            sfw: preferences.sfw,
+            activePreviewID: previewID
+        ) {
+        case .startPreview(let id):
+            withAnimation(.easeInOut(duration: 0.16)) {
+                previewID = id
+            }
+        case .openDetail:
+            stopPreview()
+            path.append(item)
+        }
+    }
+
+    private func validateActivePreview() {
+        guard let active = previewID else { return }
         guard !preferences.sfw, tab == .library, path.isEmpty, !showFilter, !showWall, !showImmersive,
               preferences.density == .big, scenePhase == .active, playbackSessions.retained == nil else {
             stopPreview()
             return
         }
-        let viewport = CGRect(origin: .zero, size: previewViewport)
-        let decision = DwellSelection.activeOrNextCandidate(activeID: previewID, bounds: previewBounds, viewport: viewport)
-        if decision.retainedActiveID != nil {
-            dwellTask?.cancel()
-            dwellTask = nil
-            pendingPreviewID = nil
-            return
-        }
-        previewID = nil
-        guard let id = decision.nextCandidateID else {
-            dwellTask?.cancel()
-            dwellTask = nil
-            pendingPreviewID = nil
-            return
-        }
-        if pendingPreviewID == id, dwellTask != nil { return }
-        dwellTask?.cancel()
-        pendingPreviewID = id
-        dwellTask = Task {
-            do { try await Task.sleep(for: .seconds(DwellSelection.dwellDurationSeconds)) } catch { return }
-            guard !Task.isCancelled else { return }
-            let latestDecision = DwellSelection.activeOrNextCandidate(
-                activeID: nil,
-                bounds: previewBounds,
-                viewport: CGRect(origin: .zero, size: previewViewport)
-            )
-            guard latestDecision.nextCandidateID == id else { return }
-            previewID = id
-            pendingPreviewID = nil
-            dwellTask = nil
+        if previewBounds[active] != nil,
+           !CatalogPreviewPolicy.shouldRetainPreview(
+               activeID: active,
+               bounds: previewBounds,
+               viewport: CGRect(origin: .zero, size: previewViewport)
+           ) {
+            stopPreview()
         }
     }
 
     private func stopPreview() {
-        dwellTask?.cancel()
-        dwellTask = nil
-        pendingPreviewID = nil
         previewID = nil
     }
 
@@ -413,19 +419,12 @@ struct LibraryRootView: View {
     }
 
     private func navigationRail(in geometry: GeometryProxy) -> NavigationRailLayout? {
-        var obstructions: [CGRect] = []
-        if #available(iOS 27.1, *) {
-            obstructions = geometry.reservedRegions(kind: .occlusion).map { region in
-                let frame = region.frame
-                let margins = region.margins
-                return CGRect(x: frame.minX - margins.leading, y: frame.minY - margins.top,
-                              width: frame.width + margins.leading + margins.trailing,
-                              height: frame.height + margins.top + margins.bottom)
-            }
-        }
-        return NavigationRailLayout(size: geometry.size, trailing: geometry.safeAreaInsets.trailing,
-                                    regular: horizontalSizeClass == .regular && verticalSizeClass == .regular,
-                                    obstructions: obstructions)
+        NavigationRailLayout(
+            size: geometry.size,
+            trailing: geometry.safeAreaInsets.trailing,
+            regular: horizontalSizeClass == .regular && verticalSizeClass == .regular,
+            obstructions: duoOcclusionRects(in: geometry)
+        )
     }
 
     private func tabButtons(vertical: Bool) -> some View {
@@ -440,11 +439,11 @@ struct LibraryRootView: View {
                     Text(item.rawValue)
                         .font(.system(size: vertical ? 11 : 10, weight: .medium))
                 }
-                .foregroundStyle(selected ? PeachTheme.coral : .white.opacity(0.6))
+                .foregroundStyle(selected ? PeachTheme.coral : .white.opacity(0.68))
                 .frame(maxWidth: .infinity)
                 .frame(height: vertical ? NavigationRailLayout.buttonHeight : 48)
-                .background(vertical && selected ? PeachTheme.coral.opacity(0.14) : .clear,
-                            in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .background(vertical && selected ? PeachTheme.coral.opacity(0.18) : .clear,
+                            in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -457,8 +456,7 @@ struct LibraryRootView: View {
         VStack(spacing: NavigationRailLayout.spacing) { tabButtons(vertical: true) }
             .padding(NavigationRailLayout.inset)
             .frame(width: 64, height: NavigationRailLayout.height)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(PeachTheme.line))
+            .duoGlass(RoundedRectangle(cornerRadius: 28, style: .continuous), interactive: true)
     }
 
     private var bottomBar: some View {

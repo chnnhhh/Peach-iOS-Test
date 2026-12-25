@@ -45,6 +45,7 @@ struct ImmersiveView: View {
                     .accessibilityIdentifier("sfw.cancelPlayback")
             }
             .tint(PeachTheme.coral)
+            .duoRightBackButton(icon: "xmark", label: "关闭", alwaysUseRight: true) { dismiss() }
         } else {
             player
         }
@@ -198,21 +199,21 @@ struct ImmersiveView: View {
     }
 
     private var closeButton: some View {
-        VStack {
-            HStack {
-                Button { dismiss() } label: {
-                    Image(systemName: "xmark").font(.system(size: 16, weight: .bold))
-                        .foregroundStyle(.white).frame(width: 44, height: 44)
-                        .background(.black.opacity(0.45), in: Circle())
-                }.accessibilityLabel("关闭")
-                Spacer()
+        ZStack(alignment: .topLeading) {
+            if !items.isEmpty {
                 Text("\(indexLabel) / \(items.count)")
-                    .font(.caption2.monospacedDigit()).foregroundStyle(.white.opacity(0.65))
-                    .padding(.horizontal, 10).padding(.vertical, 6)
-                    .background(.black.opacity(0.35), in: Capsule())
-            }.padding(.horizontal, 18).padding(.top, 12)
-            Spacer()
+                    .font(.caption2.monospacedDigit().weight(.medium))
+                    .foregroundStyle(.white.opacity(0.85))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .duoGlass(Capsule())
+                    .padding(.leading, 18)
+                    .padding(.top, 14)
+                    .allowsHitTesting(false)
+            }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .duoRightBackButton(icon: "xmark", label: "关闭", alwaysUseRight: true) { dismiss() }
     }
 
     private var indexLabel: Int { (items.firstIndex { $0.id == currentID } ?? 0) + 1 }
@@ -548,7 +549,9 @@ private struct ImmersivePage: View {
                                 }.accessibilityLabel(controller.isMuted ? "打开声音" : "静音")
                                 feedbackButton(kind: "dislike", icon: "hand.thumbsdown", active: current.feedback == "dislike", count: nil)
                                 feedbackButton(kind: "seen", icon: "eye", active: current.feedback == "seen", count: nil)
-                                feedbackButton(kind: "o", icon: "heart", active: false, count: localCount ?? current.oCount)
+                                let climaxCount = localCount ?? current.oCount
+                                feedbackButton(kind: "o", icon: climaxCount > 0 ? "flame.fill" : "flame",
+                                               active: climaxCount > 0, activeColor: PeachTheme.amber, count: climaxCount)
                             }
                         }.padding(.horizontal, 20).padding(.bottom, 12)
                         if isActive {
@@ -597,7 +600,7 @@ private struct ImmersivePage: View {
         }
     }
 
-    private func feedbackButton(kind: String, icon: String, active: Bool, count: Int?) -> some View {
+    private func feedbackButton(kind: String, icon: String, active: Bool, activeColor: Color = PeachTheme.coral, count: Int?) -> some View {
         Button {
             guard !busy else { return }
             busy = true
@@ -622,8 +625,9 @@ private struct ImmersivePage: View {
         } label: {
             VStack(spacing: 4) {
                 Image(systemName: icon).font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(active ? PeachTheme.coral : .white)
-                    .frame(width: 46, height: 46).background(.black.opacity(0.42), in: Circle())
+                    .foregroundStyle(active ? activeColor : .white)
+                    .frame(width: 46, height: 46)
+                    .duoGlass(Circle(), interactive: true)
                 if let count {
                     Text("高潮 \(count)").font(.system(size: 9, weight: .medium)).foregroundStyle(.white.opacity(0.75))
                 }

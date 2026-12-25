@@ -135,6 +135,7 @@ struct StatsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(PeachTheme.background, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
+        .duoRightBackButton()
         .task {
             do { stats = try await api.stats() }
             catch let failure { self.error = failure.localizedDescription }
@@ -192,6 +193,7 @@ struct TaskCenterView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(PeachTheme.background, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
+        .duoRightBackButton()
         .refreshable { await load() }
         .task { await load() }
     }
@@ -275,6 +277,7 @@ struct ManagementView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(PeachTheme.background, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
+        .duoRightBackButton()
         .task { await load() }
     }
 
@@ -326,6 +329,7 @@ struct PlaylistsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(PeachTheme.background, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
+        .duoRightBackButton()
         .task { await load() }
         .fullScreenCover(item: $queue) { queue in
             ImmersiveView(api: api, filter: LibraryFilter(), startID: queue.first.id, queue: queue.items)

@@ -67,14 +67,15 @@ struct PlayerControls: View {
     private var chrome: some View {
         VStack {
             HStack {
-                Button(action: onClose) {
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 42, height: 42)
-                        .background(.black.opacity(0.4), in: Circle())
+                DuoGlassCircleButton(
+                    icon: model.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                    label: model.isMuted ? "打开声音" : "静音",
+                    size: 44,
+                    fontSize: 15
+                ) {
+                    interaction()
+                    model.setMuted(!model.isMuted)
                 }
-                .accessibilityLabel("关闭播放")
                 Spacer()
                 VStack(spacing: 2) {
                     Text(item.displayNumber.isEmpty ? "Peach" : item.displayNumber)
@@ -85,20 +86,16 @@ struct PlayerControls: View {
                     }
                 }
                 Spacer()
-                Button {
-                    interaction()
-                    model.setMuted(!model.isMuted)
-                } label: {
-                    Image(systemName: model.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 42, height: 42)
-                        .background(.black.opacity(0.4), in: Circle())
-                }
-                .accessibilityLabel(model.isMuted ? "打开声音" : "静音")
+                DuoGlassCircleButton(
+                    icon: "xmark",
+                    label: "关闭播放",
+                    size: 44,
+                    fontSize: 16,
+                    action: onClose
+                )
             }
             .padding(.horizontal, 18)
-            .padding(.top, 8)
+            .padding(.top, 10)
 
             Spacer()
 
@@ -148,7 +145,8 @@ struct PlayerControls: View {
 
     private var playbackActions: some View {
         HStack(spacing: 0) {
-            playerIcon("heart", label: "记一次高潮", action: onRecord)
+            playerIcon(marks.isEmpty ? "flame" : "flame.fill", label: "记一次高潮",
+                       tint: marks.isEmpty ? .white : PeachTheme.amber, action: onRecord)
                 .disabled(feedbackBusy)
             playerIcon("pip.enter", label: "小窗播放", action: onPiP)
                 .opacity(session.canStartPiP ? 1 : 0.45)
@@ -157,8 +155,8 @@ struct PlayerControls: View {
         }
     }
 
-    private func playerIcon(_ name: String, label: String, action: @escaping () -> Void) -> some View {
-        PlayerButton(icon: name, label: label) {
+    private func playerIcon(_ name: String, label: String, tint: Color = .white, action: @escaping () -> Void) -> some View {
+        PlayerButton(icon: name, label: label, tint: tint) {
             interaction()
             action()
         }
@@ -190,12 +188,13 @@ struct PlayerTransport: View {
 private struct PlayerButton: View {
     let icon: String
     let label: String
+    var tint: Color = .white
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             Image(systemName: icon).font(.system(size: 20, weight: .medium))
-                .frame(width: 44, height: 44).foregroundStyle(.white)
+                .frame(width: 44, height: 44).foregroundStyle(tint)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

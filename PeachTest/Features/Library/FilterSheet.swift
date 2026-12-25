@@ -84,10 +84,8 @@ struct FilterSheet: View {
             .navigationTitle("筛选与搜索")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
                     Button("取消") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
                     Button("应用") { apply() }.fontWeight(.semibold)
                 }
             }

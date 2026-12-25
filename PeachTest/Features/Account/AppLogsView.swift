@@ -105,6 +105,7 @@ struct AppLogsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(PeachTheme.background, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
+        .duoRightBackButton()
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {

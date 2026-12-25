@@ -248,6 +248,13 @@ struct PeachItem: Decodable, Identifiable, Hashable, Sendable {
 
     var isFlagged: Bool { oCount > 0 || liked }
 
+    var canPreviewVideo: Bool {
+        (medium ?? "video") == "video"
+            && location != "online"
+            && (duration ?? 0) > 0
+            && (cost ?? "free") != "metered"
+    }
+
     var progress: Double {
         if let leaveRatio, leaveRatio > 0 { return min(max(leaveRatio, 0), 1) }
         if let playSeconds, let duration, duration > 0 { return min(max(playSeconds / duration, 0), 1) }

@@ -79,4 +79,51 @@ final class WallPreviewTests: XCTestCase {
         XCTAssertEqual(tile.region.height, 1.0 / 3, accuracy: 0.0001)
         XCTAssertEqual(metadata.timestamps?.first, 89.48)
     }
+
+    func testTapToPreviewRequiresSecondTapToOpenDetailInBigModeOnly() {
+        // First tap on an unselected big card with previewable video starts preview
+        XCTAssertEqual(
+            CatalogPreviewPolicy.actionOnTap(itemID: 10, canPreview: true, density: .big, sfw: false, activePreviewID: nil),
+            .startPreview(10)
+        )
+        // Tapping another card switches preview to the new card
+        XCTAssertEqual(
+            CatalogPreviewPolicy.actionOnTap(itemID: 20, canPreview: true, density: .big, sfw: false, activePreviewID: 10),
+            .startPreview(20)
+        )
+        // Second tap on the already-selected card opens detail
+        XCTAssertEqual(
+            CatalogPreviewPolicy.actionOnTap(itemID: 20, canPreview: true, density: .big, sfw: false, activePreviewID: 20),
+            .openDetail
+        )
+        // Dense (4-column) mode never previews — first tap opens detail directly
+        XCTAssertEqual(
+            CatalogPreviewPolicy.actionOnTap(itemID: 10, canPreview: true, density: .dense, sfw: false, activePreviewID: nil),
+            .openDetail
+        )
+        // SFW mode or non-previewable item opens detail directly
+        XCTAssertEqual(
+            CatalogPreviewPolicy.actionOnTap(itemID: 10, canPreview: true, density: .big, sfw: true, activePreviewID: nil),
+            .openDetail
+        )
+        XCTAssertEqual(
+            CatalogPreviewPolicy.actionOnTap(itemID: 10, canPreview: false, density: .big, sfw: false, activePreviewID: nil),
+            .openDetail
+        )
+    }
+
+    func testRetainPreviewDropsWhenScrolledOffscreen() {
+        let viewport = CGRect(x: 0, y: 0, width: 880, height: 670)
+        XCTAssertTrue(CatalogPreviewPolicy.shouldRetainPreview(
+            activeID: 1,
+            bounds: [1: CGRect(x: 20, y: -280, width: 400, height: 400)], // 120 / 400 = 30%
+            viewport: viewport
+        ))
+        XCTAssertFalse(CatalogPreviewPolicy.shouldRetainPreview(
+            activeID: 1,
+            bounds: [1: CGRect(x: 20, y: -320, width: 400, height: 400)], // 80 / 400 = 20%
+            viewport: viewport
+        ))
+        XCTAssertFalse(CatalogPreviewPolicy.shouldRetainPreview(activeID: 1, bounds: [:], viewport: viewport))
+    }
 }

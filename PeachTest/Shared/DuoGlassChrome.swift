@@ -1,0 +1,121 @@
+import SwiftUI
+
+extension View {
+    /// Liquid Glass surface on iOS 26+ with frosted-glass fallback on earlier versions.
+    @ViewBuilder
+    func duoGlass<S: InsettableShape>(_ shape: S, interactive: Bool = false) -> some View {
+        if #available(iOS 26.0, *) {
+            if interactive {
+                self.glassEffect(.regular.tint(.black.opacity(0.24)).interactive(), in: shape)
+                    .environment(\.colorScheme, .dark)
+            } else {
+                self.glassEffect(.regular.tint(.black.opacity(0.24)), in: shape)
+                    .environment(\.colorScheme, .dark)
+            }
+        } else {
+            self
+                .background(.ultraThinMaterial, in: shape)
+                .background(.black.opacity(0.22), in: shape)
+                .overlay(shape.strokeBorder(.white.opacity(0.28), lineWidth: 0.8).allowsHitTesting(false))
+                .environment(\.colorScheme, .dark)
+        }
+    }
+
+    /// Replaces the top-left back button with an upper-right Liquid Glass circular button
+    /// positioned right below any Duo side status/camera occlusion.
+    func duoRightBackButton(
+        icon: String = "chevron.left",
+        label: String = "返回",
+        alwaysUseRight: Bool = false,
+        action: (() -> Void)? = nil
+    ) -> some View {
+        modifier(DuoRightBackButtonModifier(icon: icon, label: label, alwaysUseRight: alwaysUseRight, action: action))
+    }
+}
+
+func duoOcclusionRects(in geometry: GeometryProxy) -> [CGRect] {
+    if #available(iOS 27.1, *) {
+        return geometry.reservedRegions(kind: .occlusion).map { region in
+            let frame = region.frame
+            let margins = region.margins
+            return CGRect(
+                x: frame.minX - margins.leading,
+                y: frame.minY - margins.top,
+                width: frame.width + margins.leading + margins.trailing,
+                height: frame.height + margins.top + margins.bottom
+            )
+        }
+    }
+    return []
+}
+
+struct DuoGlassCircleButton: View {
+    let icon: String
+    let label: String
+    var size: CGFloat = RightBackButtonLayout.diameter
+    var fontSize: CGFloat = 18
+    var tint: Color = .white
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: fontSize, weight: .semibold))
+                .foregroundStyle(tint)
+                .frame(width: size, height: size)
+                .contentShape(Circle())
+                .duoGlass(Circle(), interactive: true)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+}
+
+private struct DuoRightBackButtonModifier: ViewModifier {
+    let icon: String
+    let label: String
+    let alwaysUseRight: Bool
+    let action: (() -> Void)?
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @State private var hidesSystemBack = false
+
+    func body(content: Content) -> some View {
+        content
+            .navigationBarBackButtonHidden(alwaysUseRight || hidesSystemBack || horizontalSizeClass == .regular)
+            .overlay {
+                GeometryReader { geometry in
+                    let layout = RightBackButtonLayout(
+                        size: geometry.size,
+                        trailing: geometry.safeAreaInsets.trailing,
+                        regular: horizontalSizeClass == .regular && verticalSizeClass == .regular,
+                        obstructions: duoOcclusionRects(in: geometry),
+                        alwaysUseRight: alwaysUseRight
+                    )
+                    ZStack(alignment: .topTrailing) {
+                        Color.clear
+                            .allowsHitTesting(false)
+                            .onAppear { updateBackVisibility(layout != nil) }
+                            .onChange(of: layout != nil) { _, active in updateBackVisibility(active) }
+                        if let layout {
+                            DuoGlassCircleButton(icon: icon, label: label) {
+                                if let action { action() } else { dismiss() }
+                            }
+                            .frame(width: layout.railWidth)
+                            .padding(.top, layout.topOffset)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                    .ignoresSafeArea(.container, edges: .trailing)
+                }
+            }
+    }
+
+    private func updateBackVisibility(_ active: Bool) {
+        if hidesSystemBack != active {
+            hidesSystemBack = active
+        }
+    }
+}

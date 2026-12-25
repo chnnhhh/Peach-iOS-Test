@@ -83,7 +83,11 @@ struct VideoWallView: View {
             .onAppear { viewport = geometry.size; refreshTiles() }
             .onChange(of: geometry.size) { _, size in viewport = size; refreshTiles() }
             .onChange(of: camera) { _, _ in refreshTiles() }
-            .overlay(alignment: .top) { topBar }
+            .overlay(alignment: .topLeading) { topBar }
+            .duoRightBackButton(icon: "xmark", label: "退出播放墙", alwaysUseRight: true) {
+                playback?.close()
+                dismiss()
+            }
             .overlay {
                 if items.isEmpty {
                     if let error {
@@ -114,21 +118,27 @@ struct VideoWallView: View {
 
     private var topBar: some View {
         HStack(spacing: 8) {
-            icon("chevron.left", "退出播放墙") { playback?.close(); dismiss() }
-            Spacer()
             Menu {
                 ForEach(WallImage.allCases) { image in Button(image.label) { preferences.wallImage = image } }
-            } label: { Text(preferences.wallImage.label).font(.caption).foregroundStyle(.white).padding(12).background(.black.opacity(0.6), in: Capsule()) }
+            } label: {
+                Text(preferences.wallImage.label)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 14)
+                    .frame(height: 44)
+                    .duoGlass(Capsule(), interactive: true)
+            }
             icon(preferences.wallMuted ? "speaker.slash.fill" : "speaker.wave.2.fill", "播放墙声音") {
                 preferences.wallMuted.toggle(); playback?.controller.setMuted(preferences.wallMuted)
             }
             icon("plus.magnifyingglass", "放大") { zoom(1.2) }
             icon("minus.magnifyingglass", "缩小") { zoom(1 / 1.2) }
-        }.padding(.horizontal, 12).padding(.top, 8)
+        }
+        .padding(.leading, 14)
+        .padding(.top, 12)
     }
     private func icon(_ name: String, _ label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: name).font(.system(size: 17)).foregroundStyle(.white).frame(width: 44, height: 44).background(.black.opacity(0.55), in: Circle()) }
-            .buttonStyle(.plain).accessibilityLabel(label)
+        DuoGlassCircleButton(icon: name, label: label, size: 44, fontSize: 16, action: action)
     }
     private func focusActions(_ item: PeachItem) -> some View {
         VStack {

@@ -36,7 +36,6 @@ struct WallFocusView: View {
         .task { session.appear(); await controller.activate() }
     }
     private func button(_ icon: String, _ label: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: icon).frame(width: 44, height: 44).foregroundStyle(.white).background(.black.opacity(0.55), in: Circle()) }
-            .buttonStyle(.plain).accessibilityLabel(label)
+        DuoGlassCircleButton(icon: icon, label: label, size: 44, fontSize: 17, action: action)
     }
 }

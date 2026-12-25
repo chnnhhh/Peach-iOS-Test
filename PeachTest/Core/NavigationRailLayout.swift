@@ -34,11 +34,36 @@ struct NavigationRailLayout {
     }
 }
 
+/// Positions a floating circular back/close button in the upper-right thumb
+/// zone, directly underneath any Duo side status or camera occlusion.
+struct RightBackButtonLayout: Equatable, Sendable {
+    let topOffset: CGFloat
+    let railWidth: CGFloat
+    static let diameter: CGFloat = 46
+
+    init?(size: CGSize, trailing: CGFloat, regular: Bool, obstructions: [CGRect], alwaysUseRight: Bool = false) {
+        guard alwaysUseRight || trailing >= 60 || (regular && size.width >= 600) || size.width >= 600 else {
+            return nil
+        }
+        railWidth = max(72, trailing)
+        let edge = size.width + trailing
+        let left = edge - railWidth
+        let topOcclusion = obstructions
+            .filter { $0.maxX > left && $0.minX < edge && $0.minY < max(size.height * 0.45, 240) }
+            .map(\.maxY)
+            .max()
+        if let occlusionBottom = topOcclusion {
+            topOffset = occlusionBottom + 12
+        } else {
+            topOffset = 12
+        }
+    }
+}
+
 enum CatalogGridLayout {
     static func columnCount(width: CGFloat, density: PeachDensity) -> Int {
         switch density {
         case .big:
-            if width >= 760 { return 3 }
             if width >= 520 { return 2 }
             return 1
         case .dense:

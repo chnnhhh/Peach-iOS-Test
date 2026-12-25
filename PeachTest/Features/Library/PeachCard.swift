@@ -29,9 +29,24 @@ struct PeachCard: View {
                     .aspectRatio(3.0 / 4.0, contentMode: .fit)
                     .overlay { if previewing { DwellVideoPreview(item: item, api: api) } }
                     .background(GeometryReader { geometry in
-                        Color.clear.preference(key: PreviewBoundsKey.self, value: [item.id: geometry.frame(in: .named("libraryViewport"))])
+                        Color.clear.preference(
+                            key: PreviewBoundsKey.self,
+                            value: previewing ? [item.id: geometry.frame(in: .named("libraryViewport"))] : [:]
+                        )
                     })
                     .clipShape(RoundedRectangle(cornerRadius: 14))
+                if previewing {
+                    HStack(spacing: 5) {
+                        Image(systemName: "play.fill").font(.system(size: 9, weight: .bold))
+                        Text("预览中 · 再点进入").font(.caption2.weight(.semibold))
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .duoGlass(Capsule())
+                    .padding(10)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                }
                 Text(item.durationText)
                     .font(.caption.monospacedDigit().weight(.semibold))
                     .foregroundStyle(.white).padding(.horizontal, 8).padding(.vertical, 5)
@@ -81,6 +96,10 @@ struct PeachCard: View {
             .padding(12)
         }
         .background(PeachTheme.surface, in: RoundedRectangle(cornerRadius: 18))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18)
+                .stroke(previewing ? PeachTheme.coral : .clear, lineWidth: 2)
+        )
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("library.card.\(item.id)")
@@ -165,13 +184,13 @@ struct PeachCard: View {
                         .scaleEffect(x: CGFloat(item.progress), anchor: .leading)
                         .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                 }
-                if item.watchLater || item.isFlagged {
+                if item.watchLater || item.liked || item.oCount > 0 {
                     HStack(spacing: 3) {
-                        if item.watchLater { Image(systemName: "bookmark.fill") }
-                        if item.isFlagged { Image(systemName: "heart.fill") }
+                        if item.watchLater { Image(systemName: "bookmark.fill").foregroundStyle(.white.opacity(0.92)) }
+                        if item.liked { Image(systemName: "heart.fill").foregroundStyle(PeachTheme.coral) }
+                        if item.oCount > 0 { Image(systemName: "flame.fill").foregroundStyle(PeachTheme.amber) }
                     }
                     .font(.system(size: 7, weight: .bold))
-                    .foregroundStyle(.white.opacity(0.9))
                     .padding(4)
                     .background(.black.opacity(0.45), in: Capsule())
                     .padding(4)
@@ -198,8 +217,11 @@ struct PeachCard: View {
             if item.watchLater {
                 badge("bookmark.fill", color: .white)
             }
-            if item.isFlagged {
+            if item.liked {
                 badge("heart.fill", color: PeachTheme.coral)
+            }
+            if item.oCount > 0 {
+                badge("flame.fill", color: PeachTheme.amber)
             }
         }
     }

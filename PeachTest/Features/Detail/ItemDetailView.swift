@@ -41,6 +41,7 @@ struct ItemDetailView: View {
         .navigationTitle(current.displayNumber.isEmpty ? "作品" : current.displayNumber)
         .toolbarBackground(PeachTheme.background, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
+        .duoRightBackButton()
         .task { await model.load() }
         .fullScreenCover(isPresented: $playerPresented) {
             PlayerView(item: current, api: api)
@@ -127,7 +128,7 @@ struct ItemDetailView: View {
                 Task { await recordClimax() }
             } label: {
                 HStack(spacing: 9) {
-                    Image(systemName: "heart.fill")
+                    Image(systemName: "flame.fill")
                     Text("记一次高潮")
                     Spacer()
                     Text("\(current.oCount)")
@@ -245,7 +246,7 @@ struct ItemDetailView: View {
             ) { await toggleLater() }
             actionButton(
                 title: "喜欢",
-                icon: current.liked ? "hand.thumbsup.fill" : "hand.thumbsup",
+                icon: current.liked ? "heart.fill" : "heart",
                 active: current.liked
             ) { await toggleLiked() }
             actionButton(

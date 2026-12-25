@@ -202,6 +202,7 @@ struct EntityDetailView: View {
         .navigationTitle(title)
         .toolbarBackground(PeachTheme.background, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
+        .duoRightBackButton()
         .task(id: selectedTag) {
             if loading || error != nil { await load() }
         }

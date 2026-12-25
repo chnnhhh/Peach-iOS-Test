@@ -24,6 +24,13 @@ struct DwellVideoPreview: View {
                     .background(.black)
                     .opacity(hasFrame && startedPlaying ? 1 : 0)
             }
+            if !startedPlaying {
+                ProgressView()
+                    .controlSize(.small)
+                    .tint(.white)
+                    .padding(8)
+                    .duoGlass(Circle())
+            }
         }
         .allowsHitTesting(false)
         .task { controller.setMuted(true); await controller.activate() }
@@ -232,8 +239,9 @@ struct PreviewFilmstrip: View {
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
             .offset(y: galleryOffset)
-            Button { expanded = false } label: { Image(systemName: "xmark").frame(width: 44, height: 44) }
-                .foregroundStyle(.white).padding().accessibilityLabel("关闭预览图")
+        }
+        .duoRightBackButton(icon: "xmark", label: "关闭预览图", alwaysUseRight: true) {
+            expanded = false
         }
         .simultaneousGesture(DragGesture(minimumDistance: 12)
             .updating($galleryOffset) { value, offset, _ in

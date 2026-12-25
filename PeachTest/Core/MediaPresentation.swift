@@ -298,3 +298,34 @@ enum DwellSelection {
         return (nil, candidate(bounds: bounds, viewport: viewport))
     }
 }
+
+enum CatalogCardTapAction: Equatable, Sendable {
+    case startPreview(Int)
+    case openDetail
+}
+
+enum CatalogPreviewPolicy {
+    static let minimumRetainedVisibleRatio: CGFloat = 0.25
+
+    static func actionOnTap(
+        itemID: Int,
+        canPreview: Bool,
+        density: PeachDensity,
+        sfw: Bool,
+        activePreviewID: Int?
+    ) -> CatalogCardTapAction {
+        guard density == .big, !sfw, canPreview else { return .openDetail }
+        if activePreviewID == itemID { return .openDetail }
+        return .startPreview(itemID)
+    }
+
+    static func shouldRetainPreview(activeID: Int?, bounds: [Int: CGRect], viewport: CGRect) -> Bool {
+        guard let activeID, let frame = bounds[activeID],
+              frame.width > 0, frame.height > 0, viewport.width > 0, viewport.height > 0 else {
+            return false
+        }
+        let intersection = frame.intersection(viewport)
+        guard !intersection.isNull else { return false }
+        return intersection.height / min(frame.height, viewport.height) >= minimumRetainedVisibleRatio
+    }
+}
