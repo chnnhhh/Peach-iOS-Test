@@ -12,6 +12,7 @@ struct PlayerView: View {
     let preserveOnExit: Bool
     @Environment(\.dismiss) private var dismiss
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @EnvironmentObject private var preferences: Preferences
     @StateObject private var session: PlayerPresentation
     @StateObject private var model: PlaybackController
     @StateObject private var orientation = PlaybackOrientation()
@@ -143,8 +144,18 @@ struct PlayerView: View {
 
     private func screenGestureLayer(width: CGFloat) -> some View {
         let dragScale: Double = preserveOnExit ? 0.5 : 0.05
+        let forwardCoeff = preferences.swipeSeekForward
+        let backwardCoeff = preferences.swipeSeekBackward
         let timeForDrag: (CGFloat, Double) -> Double = { dx, origin in
-            origin + Double(dx / max(1, width)) * model.duration * dragScale
+            SwipeSeekSensitivity.targetTime(
+                origin: origin,
+                dx: Double(dx),
+                width: Double(max(1, width)),
+                duration: model.duration,
+                baseScale: dragScale,
+                forwardCoefficient: forwardCoeff,
+                backwardCoefficient: backwardCoeff
+            )
         }
         var overlay = MediaGestureOverlay(
             onTap: { toggleControls() },

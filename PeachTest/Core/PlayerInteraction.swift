@@ -1,3 +1,5 @@
+import Foundation
+
 /// Decide once at the start of a pan. Moving across the screen never switches controls.
 enum PlayerPan: Equatable {
     case seek, brightness, volume, dismiss
@@ -30,5 +32,35 @@ struct TimelineDrag {
 
     func fraction(at x: Double, width: Double) -> Double {
         min(1, max(0, (x - offset) / max(1, width)))
+    }
+}
+
+enum SwipeSeekSensitivity {
+    static let defaultCoefficient = 50
+    static let range = 1...100
+
+    static func clamped(_ value: Int) -> Int {
+        min(range.upperBound, max(range.lowerBound, value))
+    }
+
+    /// Perceptually uniform multiplier: 50 -> 1.0x, 1 -> ~0.21x, 100 -> 5.0x.
+    static func multiplier(for coefficient: Int) -> Double {
+        let c = Double(clamped(coefficient))
+        return pow(5.0, (c - 50.0) / 50.0)
+    }
+
+    static func targetTime(
+        origin: Double,
+        dx: Double,
+        width: Double,
+        duration: Double,
+        baseScale: Double,
+        forwardCoefficient: Int,
+        backwardCoefficient: Int
+    ) -> Double {
+        guard width > 0, duration > 0 else { return origin }
+        let coefficient = dx >= 0 ? forwardCoefficient : backwardCoefficient
+        let scale = baseScale * multiplier(for: coefficient)
+        return origin + (dx / width) * duration * scale
     }
 }

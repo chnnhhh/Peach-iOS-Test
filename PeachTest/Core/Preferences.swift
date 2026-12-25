@@ -12,6 +12,8 @@ final class Preferences: ObservableObject {
         static let wallImage = "peach.wall.image"
         static let wallMuted = "peach.wall.muted"
         static let seekSeconds = "peach.seek.seconds"
+        static let swipeSeekForward = "peach.swipeSeek.forward"
+        static let swipeSeekBackward = "peach.swipeSeek.backward"
     }
 
     @Published var sfw: Bool {
@@ -29,6 +31,20 @@ final class Preferences: ObservableObject {
     @Published var seekSeconds: Double {
         didSet { defaults.set(seekSeconds, forKey: Key.seekSeconds) }
     }
+    @Published var swipeSeekForward: Int {
+        didSet {
+            let clamped = SwipeSeekSensitivity.clamped(swipeSeekForward)
+            if clamped != swipeSeekForward { swipeSeekForward = clamped; return }
+            defaults.set(clamped, forKey: Key.swipeSeekForward)
+        }
+    }
+    @Published var swipeSeekBackward: Int {
+        didSet {
+            let clamped = SwipeSeekSensitivity.clamped(swipeSeekBackward)
+            if clamped != swipeSeekBackward { swipeSeekBackward = clamped; return }
+            defaults.set(clamped, forKey: Key.swipeSeekBackward)
+        }
+    }
 
     private let defaults = UserDefaults.standard
 
@@ -43,5 +59,9 @@ final class Preferences: ObservableObject {
         // The 0.52.0 player defaults to 10 seconds; keep parity unless the
         // user changed the stored value.
         seekSeconds = seek >= 1 && seek <= 300 ? seek : 10
+        let forward = defaults.object(forKey: Key.swipeSeekForward) as? Int
+        swipeSeekForward = SwipeSeekSensitivity.clamped(forward ?? SwipeSeekSensitivity.defaultCoefficient)
+        let backward = defaults.object(forKey: Key.swipeSeekBackward) as? Int
+        swipeSeekBackward = SwipeSeekSensitivity.clamped(backward ?? SwipeSeekSensitivity.defaultCoefficient)
     }
 }

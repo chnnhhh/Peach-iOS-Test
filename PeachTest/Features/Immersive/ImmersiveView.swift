@@ -417,6 +417,7 @@ private struct ImmersivePage: View {
     let onAdvance: (Int) -> Void
     let onPresent: (PlayerPresentation) -> Void
     @Environment(\.scenePhase) private var scenePhase
+    @EnvironmentObject private var preferences: Preferences
     @StateObject private var controller: PlaybackController
     @StateObject private var presentation: PlayerPresentation
     @Environment(\.dismiss) private var dismiss
@@ -479,10 +480,28 @@ private struct ImmersivePage: View {
                             showGesture(controller.doubleTap(at: Double($0)))
                         },
                         onSeekChanged: { dx in
-                            controller.previewSeek(seekOrigin + dx / max(geometry.size.width, 1) * controller.duration)
+                            let target = SwipeSeekSensitivity.targetTime(
+                                origin: seekOrigin,
+                                dx: Double(dx),
+                                width: Double(max(geometry.size.width, 1)),
+                                duration: controller.duration,
+                                baseScale: 1.0,
+                                forwardCoefficient: preferences.swipeSeekForward,
+                                backwardCoefficient: preferences.swipeSeekBackward
+                            )
+                            controller.previewSeek(target)
                         },
                         onSeekEnded: { dx in
-                            controller.endScrubbing(at: seekOrigin + dx / max(geometry.size.width, 1) * controller.duration)
+                            let target = SwipeSeekSensitivity.targetTime(
+                                origin: seekOrigin,
+                                dx: Double(dx),
+                                width: Double(max(geometry.size.width, 1)),
+                                duration: controller.duration,
+                                baseScale: 1.0,
+                                forwardCoefficient: preferences.swipeSeekForward,
+                                backwardCoefficient: preferences.swipeSeekBackward
+                            )
+                            controller.endScrubbing(at: target)
                             if fullscreen { controls.show() }
                         },
                         onSeekBegan: {

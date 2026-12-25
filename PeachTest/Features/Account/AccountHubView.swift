@@ -19,6 +19,32 @@ struct AccountHubView: View {
             } footer: {
                 Text("模糊封面、头像和预览，停止自动预览。文字和手动播放的视频仍会显示。")
             }
+            Section {
+                sensitivityRow(
+                    title: "快进滑动灵敏度",
+                    icon: "forward.fill",
+                    value: $preferences.swipeSeekForward,
+                    identifier: "account.swipeSeekForward"
+                )
+                sensitivityRow(
+                    title: "快退滑动灵敏度",
+                    icon: "backward.fill",
+                    value: $preferences.swipeSeekBackward,
+                    identifier: "account.swipeSeekBackward"
+                )
+                if preferences.swipeSeekForward != SwipeSeekSensitivity.defaultCoefficient
+                    || preferences.swipeSeekBackward != SwipeSeekSensitivity.defaultCoefficient {
+                    Button("恢复默认灵敏度（50）") {
+                        preferences.swipeSeekForward = SwipeSeekSensitivity.defaultCoefficient
+                        preferences.swipeSeekBackward = SwipeSeekSensitivity.defaultCoefficient
+                    }
+                    .foregroundStyle(PeachTheme.coral)
+                }
+            } header: {
+                Text("播放手势")
+            } footer: {
+                Text("调节播放画面左右滑动的快进/快退速度，范围 1–100（默认 50），数值越大滑得越快，修改后立即生效。")
+            }
             Section("个人记录") {
                 NavigationLink(value: AccountRoute.stats) {
                     Label("统计与观看历史", systemImage: "chart.bar.xaxis")
@@ -73,6 +99,33 @@ struct AccountHubView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(PeachTheme.background, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
+    }
+
+    private func sensitivityRow(title: String, icon: String, value: Binding<Int>, identifier: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Label(title, systemImage: icon)
+                Spacer()
+                Text("\(value.wrappedValue)")
+                    .font(.subheadline.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(PeachTheme.coral)
+                    .frame(minWidth: 32, alignment: .trailing)
+                Stepper("", value: value, in: SwipeSeekSensitivity.range)
+                    .labelsHidden()
+                    .accessibilityIdentifier(identifier + ".stepper")
+            }
+            Slider(
+                value: Binding(
+                    get: { Double(value.wrappedValue) },
+                    set: { value.wrappedValue = Int($0.rounded()) }
+                ),
+                in: Double(SwipeSeekSensitivity.range.lowerBound)...Double(SwipeSeekSensitivity.range.upperBound),
+                step: 1
+            )
+            .tint(PeachTheme.coral)
+            .accessibilityIdentifier(identifier + ".slider")
+        }
+        .padding(.vertical, 2)
     }
 
     private func clearCache() async {

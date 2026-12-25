@@ -46,4 +46,33 @@ final class PlayerInteractionTests: XCTestCase {
         XCTAssertEqual(drag.fraction(at: -12, width: 200), 0)
         XCTAssertEqual(drag.fraction(at: 240, width: 200), 1)
     }
+
+    func testSwipeSeekSensitivityDefaultMonotonicAndDirectional() {
+        XCTAssertEqual(SwipeSeekSensitivity.multiplier(for: 50), 1.0, accuracy: 0.0001)
+        XCTAssertLessThan(SwipeSeekSensitivity.multiplier(for: 1), SwipeSeekSensitivity.multiplier(for: 49))
+        XCTAssertLessThan(SwipeSeekSensitivity.multiplier(for: 49), SwipeSeekSensitivity.multiplier(for: 50))
+        XCTAssertLessThan(SwipeSeekSensitivity.multiplier(for: 50), SwipeSeekSensitivity.multiplier(for: 51))
+        XCTAssertLessThan(SwipeSeekSensitivity.multiplier(for: 51), SwipeSeekSensitivity.multiplier(for: 100))
+        XCTAssertEqual(SwipeSeekSensitivity.clamped(0), 1)
+        XCTAssertEqual(SwipeSeekSensitivity.clamped(150), 100)
+
+        // Default 50 matches the exact legacy base scale
+        let defaultForward = SwipeSeekSensitivity.targetTime(
+            origin: 100, dx: 200, width: 400, duration: 2000, baseScale: 0.05,
+            forwardCoefficient: 50, backwardCoefficient: 50
+        )
+        XCTAssertEqual(defaultForward, 150, accuracy: 0.0001)
+
+        // Separate forward vs backward coefficients apply by drag sign
+        let fasterForward = SwipeSeekSensitivity.targetTime(
+            origin: 100, dx: 200, width: 400, duration: 2000, baseScale: 0.05,
+            forwardCoefficient: 80, backwardCoefficient: 20
+        )
+        let slowerBackward = SwipeSeekSensitivity.targetTime(
+            origin: 100, dx: -200, width: 400, duration: 2000, baseScale: 0.05,
+            forwardCoefficient: 80, backwardCoefficient: 20
+        )
+        XCTAssertGreaterThan(fasterForward - 100, 50)
+        XCTAssertLessThan(100 - slowerBackward, 50)
+    }
 }

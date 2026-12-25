@@ -52,6 +52,7 @@ struct PeachTestApp: App {
                 .preferredColorScheme(.dark)
                 .fullScreenCover(item: $playback.restored) { session in
                     PlayerView(session: session)
+                        .environmentObject(preferences)
                 }
         }
     }
