@@ -150,17 +150,20 @@ struct PlaybackSeekBar: View {
     var marks: [ClimaxMark] = []
     var pausesPlaybackWhileDragging = true
     var onInteraction: (() -> Void)? = nil
-    @State private var dragging = false
-    @State private var value = 0.0
+    @State private var drag: TimelineDrag?
+    @State private var rejected = false
+    @GestureState private var tracking = false
 
-    private var shownTime: Double { dragging ? value : (controller.seekPreview ?? controller.currentTime) }
+    private var shownTime: Double { controller.seekPreview ?? controller.currentTime }
     private var fraction: Double { min(1, max(0, shownTime / max(controller.duration, 1))) }
 
     var body: some View {
         Group {
             if inlineTimes {
                 HStack(spacing: 8) {
-                    clock(shownTime).fixedSize()
+                    clock(controller.duration).hidden()
+                        .overlay(alignment: .trailing) { clock(shownTime) }
+                        .fixedSize()
                     track
                     clock(controller.duration).fixedSize()
                 }
@@ -176,55 +179,83 @@ struct PlaybackSeekBar: View {
             }
         }
         .onChange(of: controller.isScrubbing) { _, scrubbing in
-            if !scrubbing { dragging = false }
+            if !scrubbing { drag = nil }
         }
-        .onDisappear {
-            if dragging { controller.cancelScrubbing(); dragging = false }
+        .onChange(of: tracking) { _, active in
+            if !active { cancelDrag() }
+        }
+        .onDisappear { cancelDrag() }
+    }
+
+    private func cancelDrag() {
+        rejected = false
+        if drag != nil {
+            drag = nil
+            controller.cancelScrubbing()
+            onInteraction?()
         }
     }
 
     private func clock(_ time: Double) -> some View {
-        Text(MediaClock.text(time)).font(.caption2.monospacedDigit()).foregroundStyle(.white.opacity(0.75))
+        Text(MediaClock.text(time)).font(.subheadline.monospacedDigit()).foregroundStyle(.white.opacity(0.95))
     }
 
     private var track: some View {
         GeometryReader { geometry in
+            let width = geometry.size.width
+            let active = controller.seekPreview != nil
+            let height: CGFloat = active ? 7 : 4
+            let diameter: CGFloat = active ? 18 : 12
             ZStack(alignment: .leading) {
-                Capsule().fill(.white.opacity(0.25)).frame(height: 3)
-                Capsule().fill(PeachTheme.coral).frame(width: geometry.size.width * fraction, height: 3)
+                Capsule().fill(.white.opacity(0.26)).frame(height: height)
+                Capsule().fill(.white.opacity(0.27))
+                    .frame(width: width * min(1, max(0, controller.buffered / max(1, controller.duration))), height: height)
+                Capsule().fill(.white).frame(width: width * fraction, height: height)
                 if controller.duration > 0 {
                     ForEach(marks.filter { $0.seconds <= controller.duration }) { mark in
                         Circle().fill(PeachTheme.amber).frame(width: 6, height: 6)
-                            .position(x: markerX(mark, width: geometry.size.width), y: 22)
+                            .position(x: markerX(mark, width: width), y: 22)
                             .allowsHitTesting(false)
                     }
                 }
-                Circle().fill(.white).frame(width: 12, height: 12)
-                    .offset(x: max(0, (geometry.size.width - 12) * fraction))
+                Circle().fill(.white).frame(width: diameter, height: diameter)
+                    .shadow(color: .black.opacity(0.25), radius: 3, y: 1)
+                    .offset(x: width * fraction - diameter / 2)
             }
+            .animation(.easeOut(duration: 0.14), value: active)
             .frame(height: 44)
             .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 0)
+            .gesture(DragGesture(minimumDistance: 10)
+                .updating($tracking) { _, state, _ in state = true }
                 .onChanged { gesture in
-                    guard controller.duration > 0 else { return }
-                    if !dragging {
-                        dragging = true
+                    guard !rejected, controller.duration > 0, controller.phase == .ready else { return }
+                    if drag == nil {
+                        guard !controller.isScrubbing, let start = TimelineDrag(
+                            x: gesture.startLocation.x, y: gesture.startLocation.y,
+                            dx: gesture.translation.width, dy: gesture.translation.height,
+                            width: width, fraction: fraction
+                        ) else { rejected = true; return }
+                        drag = start
                         controller.beginScrubbing(pausesPlayback: pausesPlaybackWhileDragging)
                         onInteraction?()
                     }
-                    value = controller.duration * min(1, max(0, gesture.location.x / max(1, geometry.size.width)))
+                    if let drag {
+                        controller.previewSeek(controller.duration * drag.fraction(at: gesture.location.x, width: width))
+                    }
                 }
                 .onEnded { gesture in
-                    guard dragging else { return }
-                    let dx = gesture.translation.width
-                    let dy = gesture.translation.height
-                    let point = gesture.location
-                    let mark = hypot(dx, dy) <= 8 && abs(point.y - 22) <= 16
-                        ? tappedMark(x: point.x, width: geometry.size.width) : nil
-                    controller.endScrubbing(at: mark?.seconds ?? value)
-                    dragging = false
+                    guard let drag, controller.isScrubbing else { return }
+                    self.drag = nil
+                    controller.endScrubbing(at: controller.duration * drag.fraction(at: gesture.location.x, width: width))
                     onInteraction?()
-                })
+                }
+                .exclusively(before: SpatialTapGesture().onEnded { tap in
+                    guard !controller.isScrubbing, controller.phase == .ready,
+                          abs(tap.location.y - 22) <= 10,
+                          let mark = tappedMark(x: tap.location.x, width: width) else { return }
+                    controller.seek(to: mark.seconds)
+                    onInteraction?()
+                }))
             .accessibilityElement()
             .accessibilityLabel("播放进度")
             .accessibilityValue("\(MediaClock.text(shownTime))，共 \(MediaClock.text(controller.duration))")
@@ -242,10 +273,10 @@ struct PlaybackSeekBar: View {
                 }
             }
 
-            if dragging || controller.seekPreview != nil {
+            if controller.seekPreview != nil {
                 Group {
                     if usesLocalSeekThumbnails {
-                        LocalSeekThumbnail(origin: api.baseURL, item: item, time: shownTime)
+                        LocalSeekThumbnail(origin: api.baseURL, item: item, time: shownTime, showTime: !inlineTimes)
                             .id("\(api.baseURL.absoluteString)|\(item.mediaCacheIdentity)")
                     } else {
                         SeekThumbnail(api: api, item: item, time: shownTime, duration: controller.duration)
@@ -271,6 +302,7 @@ private struct LocalSeekThumbnail: View {
     let origin: URL
     let item: PeachItem
     let time: Double
+    let showTime: Bool
     @AppStorage(SeekPreviewSource.preference) private var sourceAddress = ""
     @State private var frames: SeekPreviewCache.Frames?
     @State private var frame: UIImage?
@@ -288,9 +320,11 @@ private struct LocalSeekThumbnail: View {
                     .clipShape(RoundedRectangle(cornerRadius: 9))
                     .overlay(RoundedRectangle(cornerRadius: 9).stroke(.white.opacity(0.65)))
             }
-            Text(MediaClock.text(time)).font(.caption2.monospacedDigit().weight(.semibold))
-                .foregroundStyle(.white).padding(.horizontal, 7).padding(.vertical, 3)
-                .background(.black.opacity(0.8), in: Capsule())
+            if showTime {
+                Text(MediaClock.text(time)).font(.caption2.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(.white).padding(.horizontal, 7).padding(.vertical, 3)
+                    .background(.black.opacity(0.8), in: Capsule())
+            }
         }
         .frame(width: 160)
         .allowsHitTesting(false)

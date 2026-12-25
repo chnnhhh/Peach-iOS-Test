@@ -53,6 +53,7 @@ final class VLCOriginalPlayer: LocalOriginalPlayer {
     private var pulse: Task<Void, Never>?
     private var pendingSeek: Seek?
     private let confirmsSeekFrames: Bool
+    private let useAVFormat: Bool
     private var audioSyncLease: VLCAVSampleAudioSyncBridge.Lease?
     private var playCallMilliseconds: Int?
     private var seekCallMilliseconds: Int?
@@ -72,8 +73,10 @@ final class VLCOriginalPlayer: LocalOriginalPlayer {
         VLCLibrary.shared().loggers = [logSink]
     }()
 
-    init(url: URL, decoder: LocalOriginalDecoder, confirmsSeekFrames: Bool = false, mutedOnly: Bool = false) {
+    init(url: URL, decoder: LocalOriginalDecoder, confirmsSeekFrames: Bool = false, mutedOnly: Bool = false,
+         useAVFormat: Bool = false) {
         self.confirmsSeekFrames = confirmsSeekFrames
+        self.useAVFormat = useAVFormat
         self.muted = mutedOnly
         _ = Self.installLogSink
         view.backgroundColor = .black
@@ -85,6 +88,7 @@ final class VLCOriginalPlayer: LocalOriginalPlayer {
         }
         player.drawable = view
         let media = VLCMedia(url: url)
+        if useAVFormat { media?.addOption(":demux=avformat") }
         if mutedOnly {
             media?.addOption(":no-audio")
         }
@@ -97,7 +101,7 @@ final class VLCOriginalPlayer: LocalOriginalPlayer {
         player.media = media
         self.player = player
         PeachRuntimeLogger.shared.log(
-            "VLC 初始化 decoder=\(decoder == .software ? "software" : "auto") confirmsSeek=\(confirmsSeekFrames) mutedOnly=\(mutedOnly) clockMaster=\(confirmsSeekFrames ? "input" : "auto") url=\(url.absoluteString)",
+            "VLC 初始化 avformat=\(useAVFormat) decoder=\(decoder == .software ? "software" : "auto") confirmsSeek=\(confirmsSeekFrames) mutedOnly=\(mutedOnly) clockMaster=\(confirmsSeekFrames ? "input" : "auto") url=\(url.absoluteString)",
             level: .info,
             category: "player.vlc",
             source: "VLCOriginalPlayer"
@@ -320,6 +324,9 @@ final class VLCOriginalPlayer: LocalOriginalPlayer {
         guard var seek = pendingSeek else { return }
         if seek.confirmation == nil {
             guard player.isSeekable else { return }
+            // On remote UHD MKV, seekable becomes true before the decoder is
+            // running. An immediate resume can leave audio advancing alone.
+            if useAVFormat, playbackRequested, !hasFrame, (displayedPictures ?? 0) < 3 { return }
             let beforeJump = confirmsSeekFrames && playbackRequested ? (displayedPictures ?? 0) : nil
             let origin = hasFrame ? position : nil
             seek.confirmation = VLCSeekConfirmation(target: seek.target, displayedBeforeJump: beforeJump, origin: origin)

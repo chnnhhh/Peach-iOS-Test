@@ -20,6 +20,7 @@ struct PlayerView: View {
     @State private var toastID = UUID()
     @State private var feedbackBusy = false
     @Environment(\.scenePhase) private var scenePhase
+    @State private var level: PlayerLevel?
     @State private var gestureFeedback: String?
     @State private var feedbackID = UUID()
     @State private var feedback: PlaybackFeedback?
@@ -34,7 +35,8 @@ struct PlayerView: View {
 
     init(item: PeachItem, api: PeachAPI) {
         let controller = PlaybackController(api: api, item: item, usesDirectAVRateControl: true, makeLocalPlayer: { url, decoder in
-            VLCOriginalPlayer(url: url, decoder: decoder, confirmsSeekFrames: true)
+            VLCOriginalPlayer(url: url, decoder: decoder, confirmsSeekFrames: true,
+                              useAVFormat: item.prefersAVFormatDemux)
         })
         self.init(session: PlayerPresentation(api: api, item: item, controller: controller))
     }
@@ -74,7 +76,9 @@ struct PlayerView: View {
                     .padding(16).background(.black.opacity(0.5), in: Capsule())
                     .allowsHitTesting(false)
             }
-            if !preserveOnExit, model.phase == .ready {
+            if let level {
+                level.hud
+            } else if !preserveOnExit, model.phase == .ready, model.seekPreview == nil {
                 playbackFeedback
             }
             PlayerControls(session: session, model: model, orientation: orientation, visibility: $controls,
@@ -106,6 +110,7 @@ struct PlayerView: View {
         }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active {
+                level = nil
                 screenScrubOrigin = nil; dismissOffset = 0
                 resetTapSequence()
                 feedbackTask?.cancel()
@@ -179,6 +184,11 @@ struct PlayerView: View {
                 else { withAnimation(.snappy) { dismissOffset = 0 } }
             }
         )
+        overlay.onLevel = { value in
+            if level == nil { resetTapSequence() }
+            if value?.control == .volume, value?.value != nil, model.isMuted { model.setMuted(false) }
+            level = value
+        }
         if !preserveOnExit {
             overlay.onTimedTap = { fraction, timestamp in handleTimedTap(fraction, timestamp) }
             overlay.holdDuration = 0.25

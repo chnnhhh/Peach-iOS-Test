@@ -222,6 +222,12 @@ struct PeachItem: Decodable, Identifiable, Hashable, Sendable {
         return ""
     }
 
+    // VLCKit's native MKV demuxer can scan from the last read cluster instead
+    // of jumping to a distant cue in a remote UHD file.
+    var prefersAVFormatDemux: Bool {
+        (name as NSString).pathExtension.lowercased() == "mkv" && max(width ?? 0, height ?? 0) >= 3840
+    }
+
     var resolution: String? {
         guard let w = width, let h = height, w > 0, h > 0 else { return nil }
         return "\(w)×\(h)"

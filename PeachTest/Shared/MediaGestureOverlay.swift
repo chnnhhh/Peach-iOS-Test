@@ -1,11 +1,21 @@
 import SwiftUI
 import UIKit
+import MediaPlayer
+import AVFAudio
 import UIKit.UIGestureRecognizerSubclass
 
-/// Transparent gesture layer for immersive playback. A horizontal pan seeks and
-/// must not steal vertical paging; a vertical pan is declined so the enclosing
-/// ScrollView receives it. Double-tap locations are normalized to this view,
-/// not UIScreen, so the 25/50/25 regions survive rotation and letterboxing.
+struct PlayerLevel {
+    let control: PlayerPan
+    let value: Double?
+
+    var hud: PlayerHUD {
+        let level = value ?? 0
+        let icon = control == .brightness ? "sun.max.fill" : (level > 0 ? "speaker.wave.2.fill" : "speaker.slash.fill")
+        return PlayerHUD(icon: icon, text: value == nil ? "请使用音量键" : "\(Int((level * 100).rounded()))%", fraction: level)
+    }
+}
+
+/// All coordinates are local to the video surface, including after rotation.
 struct MediaGestureOverlay: UIViewRepresentable {
     var onTap: () -> Void
     var onDoubleTap: (CGFloat) -> Void
@@ -21,6 +31,8 @@ struct MediaGestureOverlay: UIViewRepresentable {
     var onDismissEnded: (Bool) -> Void = { _ in }
     var onTimedTap: ((CGFloat, TimeInterval) -> Void)? = nil
     var holdDuration: TimeInterval = 0.45
+    var allowsPaging = false
+    var onLevel: ((PlayerLevel?) -> Void)?
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -49,8 +61,29 @@ struct MediaGestureOverlay: UIViewRepresentable {
 
 final class GestureView: UIView, UIGestureRecognizerDelegate {
     weak var coordinator: MediaGestureOverlay.Coordinator?
-    private var dismissPan = false
+    private var action: PlayerPan?
+    private var initialLevel = 0.0
+    private var originalBrightness: CGFloat?
+    private var volumeView: MPVolumeView?
+
+    override func willMove(toWindow newWindow: UIWindow?) {
+        if newWindow == nil, let originalBrightness {
+            window?.windowScene?.screen.brightness = originalBrightness
+            self.originalBrightness = nil
+        }
+        super.willMove(toWindow: newWindow)
+    }
+
     func install() {
+        if coordinator?.parent.onLevel != nil {
+            // Keep the system volume control attached to the active scene and audio route.
+            let volume = MPVolumeView(frame: CGRect(x: 0, y: 0, width: 140, height: 32))
+            volume.alpha = 0.01
+            volume.isUserInteractionEnabled = false
+            volume.accessibilityElementsHidden = true
+            addSubview(volume)
+            volumeView = volume
+        }
         let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
         pan.maximumNumberOfTouches = 1
         pan.delegate = self
@@ -80,8 +113,46 @@ final class GestureView: UIView, UIGestureRecognizerDelegate {
         guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return true }
         guard let parent = coordinator?.parent else { return false }
         let velocity = pan.velocity(in: self)
-        dismissPan = parent.allowsDownwardDismiss && velocity.y > abs(velocity.x) * 1.4
-        return dismissPan || (parent.allowsHorizontalSeek && abs(velocity.x) > abs(velocity.y) * 1.4)
+        let startX = pan.location(in: self).x - pan.translation(in: self).x
+        action = PlayerPan.resolve(x: startX / max(1, bounds.width), dx: velocity.x, dy: velocity.y,
+                                   seek: parent.allowsHorizontalSeek, levels: parent.onLevel != nil,
+                                   dismiss: parent.allowsDownwardDismiss, paging: parent.allowsPaging)
+        return action != nil
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+        // Side gestures get first refusal. Centre vertical swipes belong to the pager.
+        coordinator?.parent.allowsPaging == true && gestureRecognizer is UIPanGestureRecognizer
+            && (other.view as? UIScrollView)?.panGestureRecognizer === other
+    }
+
+    private var volumeSlider: UISlider? {
+        volumeView?.subviews.compactMap { $0 as? UISlider }.first
+    }
+
+    private func adjustLevel(_ control: PlayerPan, pan: UIPanGestureRecognizer, dy: CGFloat) {
+        guard let screen = window?.windowScene?.screen, let callback = coordinator?.parent.onLevel else { return }
+        guard pan.state == .began || pan.state == .changed else {
+            if control == .volume, pan.state == .ended { volumeSlider?.sendActions(for: .touchUpInside) }
+            callback(nil)
+            return
+        }
+        if pan.state == .began {
+            initialLevel = control == .brightness ? screen.brightness : Double(AVAudioSession.sharedInstance().outputVolume)
+        }
+        let level = PlayerPan.level(start: initialLevel, translation: dy, height: bounds.height)
+        if control == .brightness {
+            if originalBrightness == nil { originalBrightness = screen.brightness }
+            screen.brightness = level
+        } else if let slider = volumeSlider, slider.isEnabled {
+            slider.setValue(Float(level), animated: false)
+            slider.sendActions(for: .valueChanged)
+        } else {
+            callback(PlayerLevel(control: control, value: nil))
+            return
+        }
+        callback(PlayerLevel(control: control, value: level))
     }
 
     @objc private func handleHold(_ recognizer: UILongPressGestureRecognizer) {
@@ -107,7 +178,12 @@ final class GestureView: UIView, UIGestureRecognizerDelegate {
     @objc private func handlePan(_ recognizer: UIPanGestureRecognizer) {
         // Use the parent as the coordinate space while the player follows the finger.
         let translation = recognizer.translation(in: superview)
-        if dismissPan {
+        guard let action else { return }
+        if action == .brightness || action == .volume {
+            adjustLevel(action, pan: recognizer, dy: translation.y)
+            return
+        }
+        if action == .dismiss {
             switch recognizer.state {
             case .began, .changed: coordinator?.parent.onDismissChanged(max(0, translation.y))
             case .ended: coordinator?.parent.onDismissEnded(translation.y >= 80)

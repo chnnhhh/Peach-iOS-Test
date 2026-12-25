@@ -102,34 +102,52 @@ struct PlayerControls: View {
 
             Spacer()
 
-            Group {
-                if fullscreen {
-                    HStack(spacing: 8) {
-                        PlaybackSeekBar(controller: model, api: api, item: item, inlineTimes: true,
-                                        usesLocalSeekThumbnails: true, marks: marks,
-                                        pausesPlaybackWhileDragging: pausesFullscreenPlaybackWhileDragging,
-                                        onInteraction: interaction)
-                        HStack(spacing: 6) { playbackActions }
-                    }.padding(.bottom, 2)
-                } else {
-                    VStack(spacing: 0) {
-                        PlaybackSeekBar(controller: model, api: api, item: item,
-                                        usesLocalSeekThumbnails: !preserveOnExit, marks: preserveOnExit ? [] : marks,
-                                        pausesPlaybackWhileDragging: preserveOnExit)
-                        HStack(spacing: 14) {
-                            Spacer()
-                            playbackActions
-                        }.frame(height: 44)
-                    }.padding(.bottom, 8)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    transport
+                    timeline.frame(minWidth: 310)
+                    playbackActions
                 }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 3)
+                .playerGlass(Capsule())
+
+                VStack(spacing: 0) {
+                    timeline.padding(.horizontal, 12)
+                    HStack(spacing: 0) {
+                        transport
+                        Spacer(minLength: 0)
+                        playbackActions
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.bottom, 6)
+                .playerGlass(RoundedRectangle(cornerRadius: 28, style: .continuous))
             }
-            .padding(.horizontal, 20)
-            .background(LinearGradient(colors: [.clear, .black.opacity(0.8)], startPoint: .top, endPoint: .bottom))
+            .padding(.horizontal, 14)
+            .padding(.bottom, 10)
+        }
+        .overlay {
+            if let target = model.seekPreview {
+                PlayerHUD.seek(target, from: model.scrubOrigin, duration: model.duration)
+            }
         }
     }
 
+    private var timeline: some View {
+        PlaybackSeekBar(controller: model, api: api, item: item, inlineTimes: true,
+                        usesLocalSeekThumbnails: fullscreen || !preserveOnExit,
+                        marks: fullscreen || !preserveOnExit ? marks : [],
+                        pausesPlaybackWhileDragging: fullscreen ? pausesFullscreenPlaybackWhileDragging : preserveOnExit,
+                        onInteraction: interaction)
+    }
+
+    private var transport: some View {
+        PlayerTransport(model: model, onInteraction: interaction)
+    }
+
     private var playbackActions: some View {
-        Group {
+        HStack(spacing: 0) {
             playerIcon("heart", label: "记一次高潮", action: onRecord)
                 .disabled(feedbackBusy)
             playerIcon("pip.enter", label: "小窗播放", action: onPiP)
@@ -140,16 +158,91 @@ struct PlayerControls: View {
     }
 
     private func playerIcon(_ name: String, label: String, action: @escaping () -> Void) -> some View {
-        Button {
+        PlayerButton(icon: name, label: label) {
             interaction()
             action()
-        } label: {
-            let icon = Image(systemName: name).font(.system(size: 18))
+        }
+    }
+}
+
+struct PlayerTransport: View {
+    @ObservedObject var model: PlaybackController
+    var onInteraction: () -> Void = {}
+
+    var body: some View {
+        HStack(spacing: 0) {
+            playerIcon("gobackward.15", label: "后退 15 秒") { model.skip(by: -15) }
+            playerIcon(model.isPausedByUser ? "play.fill" : "pause.fill",
+                       label: model.isPausedByUser ? "播放" : "暂停") { model.togglePlayback() }
+            playerIcon("goforward.15", label: "前进 15 秒") { model.skip(by: 15) }
+        }
+        .disabled(model.phase != .ready || model.isScrubbing)
+    }
+
+    private func playerIcon(_ name: String, label: String, action: @escaping () -> Void) -> some View {
+        PlayerButton(icon: name, label: label) {
+            onInteraction()
+            action()
+        }
+    }
+}
+
+private struct PlayerButton: View {
+    let icon: String
+    let label: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: icon).font(.system(size: 20, weight: .medium))
                 .frame(width: 44, height: 44).foregroundStyle(.white)
-            if fullscreen { icon.contentShape(Rectangle()) }
-            else { icon }
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
+    }
+}
+
+extension View {
+    @ViewBuilder
+    func playerGlass<S: InsettableShape>(_ shape: S) -> some View {
+        if #available(iOS 26.0, *) {
+            self.glassEffect(.regular.tint(.black.opacity(0.28)), in: shape)
+                .environment(\.colorScheme, .dark)
+        } else {
+            self.background(.black.opacity(0.26), in: shape)
+                .background(.ultraThinMaterial, in: shape)
+                .overlay(shape.strokeBorder(.white.opacity(0.32), lineWidth: 0.8).allowsHitTesting(false))
+                .environment(\.colorScheme, .dark)
+        }
+    }
+}
+
+struct PlayerHUD: View {
+    let icon: String
+    let text: String
+    let fraction: Double
+
+    static func seek(_ target: Double, from origin: Double, duration: Double) -> Self {
+        Self(icon: target >= origin ? "forward.fill" : "backward.fill",
+             text: MediaClock.text(target) + " / " + MediaClock.text(duration),
+             fraction: target / max(1, duration))
+    }
+
+    var body: some View {
+        VStack(spacing: 9) {
+            Image(systemName: icon).font(.title3.weight(.semibold))
+            Text(text).font(.callout.monospacedDigit().weight(.medium)).fixedSize()
+            Capsule().fill(.white.opacity(0.24))
+                .overlay(alignment: .leading) {
+                    Capsule().fill(.white).scaleEffect(x: min(1, max(0, fraction)), anchor: .leading)
+                }
+                .frame(width: 124, height: 3)
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 18).padding(.vertical, 13)
+        .playerGlass(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }

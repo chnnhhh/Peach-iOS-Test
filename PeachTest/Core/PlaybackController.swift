@@ -27,6 +27,7 @@ final class PlaybackController: ObservableObject {
     @Published private(set) var buffered = 0.0
     @Published private(set) var formatNote: String?
     @Published private(set) var isMuted = false
+    private(set) var scrubOrigin = 0.0
     @Published private(set) var isScrubbing = false
     @Published private(set) var seekPreview: Double? = nil
     @Published private(set) var isBoosting = false
@@ -88,13 +89,13 @@ final class PlaybackController: ObservableObject {
         self.item = item
         self.isMuted = previewOnly
         self.makeLocalPlayer = makeLocalPlayer ?? { url, decoder in
-            Self.defaultLocalPlayer(url, decoder, mutedOnly: previewOnly)
+            Self.defaultLocalPlayer(url, decoder, mutedOnly: previewOnly, useAVFormat: !previewOnly && item.prefersAVFormatDemux)
         }
     }
 
-    private static func defaultLocalPlayer(_ url: URL, _ decoder: LocalOriginalDecoder, mutedOnly: Bool = false) -> (any LocalOriginalPlayer)? {
+    private static func defaultLocalPlayer(_ url: URL, _ decoder: LocalOriginalDecoder, mutedOnly: Bool, useAVFormat: Bool) -> (any LocalOriginalPlayer)? {
         #if os(iOS) && !SWIFT_PACKAGE
-        VLCOriginalPlayer(url: url, decoder: decoder, mutedOnly: mutedOnly)
+        VLCOriginalPlayer(url: url, decoder: decoder, mutedOnly: mutedOnly, useAVFormat: useAVFormat)
         #else
         nil
         #endif
@@ -411,6 +412,7 @@ final class PlaybackController: ObservableObject {
 
     func beginScrubbing(pausesPlayback: Bool = true) {
         endBoost()
+        scrubOrigin = currentTime
         isScrubbing = true
         intent.scrubbing = pausesPlayback
         if pausesPlayback { pauseInstalledPlayer() }

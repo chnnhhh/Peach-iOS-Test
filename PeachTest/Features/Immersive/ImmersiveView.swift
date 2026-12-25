@@ -156,10 +156,17 @@ struct ImmersiveView: View {
             .overlay(alignment: .bottomTrailing) {
                 if !fullscreen, detailItem == nil, let session = activePresentation,
                    session.item.id == currentID {
-                    ImmersiveModeControls(session: session, landscape: orientation.landscape,
-                                          onRotate: { onError in rotate(onError: onError) })
-                        .padding(.trailing, insets.trailing + 16)
-                        .padding(.bottom, insets.bottom + 16 + seekBarHeight)
+                    HStack(spacing: 0) {
+                        PlayerTransport(model: session.controller)
+                            .padding(.horizontal, 5)
+                            .playerGlass(Capsule())
+                        Spacer(minLength: 0)
+                        ImmersiveModeControls(session: session, landscape: orientation.landscape,
+                                              onRotate: { onError in rotate(onError: onError) })
+                    }
+                    .padding(.leading, insets.leading + 16)
+                    .padding(.trailing, insets.trailing + 16)
+                    .padding(.bottom, insets.bottom + 16 + seekBarHeight)
                 }
             }
         }
@@ -416,6 +423,7 @@ private struct ImmersivePage: View {
     @State private var busy = false
     @State private var localCount: Int?
     @State private var marks: [ClimaxMark] = []
+    @State private var level: PlayerLevel?
     @State private var seekOrigin = 0.0
     @State private var gestureFeedback: String?
     @State private var feedbackID = UUID()
@@ -485,7 +493,12 @@ private struct ImmersivePage: View {
                             controller.cancelScrubbing()
                             if fullscreen { controls.show() }
                         },
-                        onHoldBegan: { controller.beginBoost() }, onHoldEnded: { controller.endBoost() }
+                        onHoldBegan: { controller.beginBoost() }, onHoldEnded: { controller.endBoost() },
+                        allowsPaging: true,
+                        onLevel: { value in
+                            if value?.control == .volume, value?.value != nil, controller.isMuted { controller.setMuted(false) }
+                            level = value
+                        }
                     )
                     .accessibilityElement().accessibilityLabel("视频画面")
                     .accessibilityAction(named: "播放或暂停") { controller.togglePlayback() }
@@ -501,6 +514,11 @@ private struct ImmersivePage: View {
                         Text(message).font(.footnote).foregroundStyle(.white.opacity(0.7))
                         Button("跳过") { onAdvance(1) }.buttonStyle(.borderedProminent).tint(PeachTheme.coral)
                     }.padding(30)
+                }
+                if playbackActive, let level {
+                    level.hud
+                } else if !fullscreen, let target = controller.seekPreview {
+                    PlayerHUD.seek(target, from: controller.scrubOrigin, duration: controller.duration)
                 }
                 if controller.isBoosting {
                     Text("2×").font(.headline.monospacedDigit()).foregroundStyle(.white)
@@ -552,6 +570,7 @@ private struct ImmersivePage: View {
             }
         }
         .task(id: playbackActive) {
+            level = nil
             guard playbackActive else { return }
             presentation.appear()
             presentation.onPiPStarted = { dismiss() }
