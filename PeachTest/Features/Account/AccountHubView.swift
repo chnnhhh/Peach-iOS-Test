@@ -16,34 +16,18 @@ struct AccountHubView: View {
                     Label("SFW 模式", systemImage: preferences.sfw ? "eye.slash.fill" : "eye")
                 }
                 .accessibilityIdentifier("account.sfw")
-            } footer: {
-                Text("模糊封面、头像和预览，停止自动预览。文字和手动播放的视频仍会显示。")
-            }
-            Section {
-                sensitivityRow(
-                    title: "快进滑动灵敏度",
-                    icon: "forward.fill",
-                    value: $preferences.swipeSeekForward,
-                    identifier: "account.swipeSeekForward"
-                )
-                sensitivityRow(
-                    title: "快退滑动灵敏度",
-                    icon: "backward.fill",
-                    value: $preferences.swipeSeekBackward,
-                    identifier: "account.swipeSeekBackward"
-                )
-                if preferences.swipeSeekForward != SwipeSeekSensitivity.defaultCoefficient
-                    || preferences.swipeSeekBackward != SwipeSeekSensitivity.defaultCoefficient {
-                    Button("恢复默认灵敏度（50）") {
-                        preferences.swipeSeekForward = SwipeSeekSensitivity.defaultCoefficient
-                        preferences.swipeSeekBackward = SwipeSeekSensitivity.defaultCoefficient
+                NavigationLink(value: AccountRoute.playbackGestures) {
+                    HStack {
+                        Label("播放手势", systemImage: "hand.draw")
+                        Spacer()
+                        Text("进 \(preferences.swipeSeekForward) · 退 \(preferences.swipeSeekBackward)")
+                            .font(.footnote.monospacedDigit())
+                            .foregroundStyle(.secondary)
                     }
-                    .foregroundStyle(PeachTheme.coral)
                 }
-            } header: {
-                Text("播放手势")
+                .accessibilityIdentifier("account.playbackGestures")
             } footer: {
-                Text("调节播放画面左右滑动的快进/快退速度，范围 1–100（默认 50），数值越大滑得越快，修改后立即生效。")
+                Text("SFW 模式会模糊封面、头像和预览。点击「播放手势」可分别调节左右滑动快进/快退灵敏度。")
             }
             Section("个人记录") {
                 NavigationLink(value: AccountRoute.stats) {
@@ -99,33 +83,6 @@ struct AccountHubView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(PeachTheme.background, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
-    }
-
-    private func sensitivityRow(title: String, icon: String, value: Binding<Int>, identifier: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
-                Label(title, systemImage: icon)
-                Spacer()
-                Text("\(value.wrappedValue)")
-                    .font(.subheadline.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(PeachTheme.coral)
-                    .frame(minWidth: 32, alignment: .trailing)
-                Stepper("", value: value, in: SwipeSeekSensitivity.range)
-                    .labelsHidden()
-                    .accessibilityIdentifier(identifier + ".stepper")
-            }
-            Slider(
-                value: Binding(
-                    get: { Double(value.wrappedValue) },
-                    set: { value.wrappedValue = Int($0.rounded()) }
-                ),
-                in: Double(SwipeSeekSensitivity.range.lowerBound)...Double(SwipeSeekSensitivity.range.upperBound),
-                step: 1
-            )
-            .tint(PeachTheme.coral)
-            .accessibilityIdentifier(identifier + ".slider")
-        }
-        .padding(.vertical, 2)
     }
 
     private func clearCache() async {
@@ -428,5 +385,81 @@ struct PlaylistQueue: Identifiable {
     let first: PeachItem
     let items: [PeachItem]
     var id: Int { first.id }
+}
+
+struct PlaybackGesturesView: View {
+    @EnvironmentObject private var preferences: Preferences
+
+    private var isDefault: Bool {
+        preferences.swipeSeekForward == SwipeSeekSensitivity.defaultCoefficient
+            && preferences.swipeSeekBackward == SwipeSeekSensitivity.defaultCoefficient
+    }
+
+    var body: some View {
+        List {
+            Section {
+                sensitivityRow(
+                    title: "快进灵敏度",
+                    icon: "forward.fill",
+                    value: $preferences.swipeSeekForward,
+                    identifier: "gestures.swipeSeekForward"
+                )
+                sensitivityRow(
+                    title: "快退灵敏度",
+                    icon: "backward.fill",
+                    value: $preferences.swipeSeekBackward,
+                    identifier: "gestures.swipeSeekBackward"
+                )
+            } header: {
+                Text("画面左右滑动")
+            } footer: {
+                Text("系数范围 1–100（默认 50），51 起越大约快、49 起越小越慢，快进与快退独立生效，无需重启。")
+            }
+
+            Section {
+                Button("恢复默认（50）") {
+                    preferences.swipeSeekForward = SwipeSeekSensitivity.defaultCoefficient
+                    preferences.swipeSeekBackward = SwipeSeekSensitivity.defaultCoefficient
+                }
+                .foregroundStyle(isDefault ? .secondary : PeachTheme.coral)
+                .disabled(isDefault)
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .background(PeachTheme.background)
+        .foregroundStyle(.white)
+        .navigationTitle("播放手势")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(PeachTheme.background, for: .navigationBar)
+        .toolbarColorScheme(.dark, for: .navigationBar)
+        .duoRightBackButton()
+    }
+
+    private func sensitivityRow(title: String, icon: String, value: Binding<Int>, identifier: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                Label(title, systemImage: icon)
+                Spacer()
+                Text("\(value.wrappedValue)")
+                    .font(.subheadline.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(PeachTheme.coral)
+                    .frame(minWidth: 32, alignment: .trailing)
+                Stepper("", value: value, in: SwipeSeekSensitivity.range)
+                    .labelsHidden()
+                    .accessibilityIdentifier(identifier + ".stepper")
+            }
+            Slider(
+                value: Binding(
+                    get: { Double(value.wrappedValue) },
+                    set: { value.wrappedValue = Int($0.rounded()) }
+                ),
+                in: Double(SwipeSeekSensitivity.range.lowerBound)...Double(SwipeSeekSensitivity.range.upperBound),
+                step: 1
+            )
+            .tint(PeachTheme.coral)
+            .accessibilityIdentifier(identifier + ".slider")
+        }
+        .padding(.vertical, 2)
+    }
 }
 

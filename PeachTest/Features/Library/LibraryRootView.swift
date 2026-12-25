@@ -87,6 +87,7 @@ struct LibraryRootView: View {
                 case .management: ManagementView(api: api)
                 case .playlists: PlaylistsView(api: api)
                 case .logs: AppLogsView()
+                case .playbackGestures: PlaybackGesturesView()
                 }
             }
             .navigationDestination(for: PeachItem.self) { item in
@@ -537,4 +538,5 @@ enum AccountRoute: Hashable {
     case management
     case playlists
     case logs
+    case playbackGestures
 }
