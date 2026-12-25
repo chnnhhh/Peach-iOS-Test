@@ -56,7 +56,7 @@ struct ItemDetailView: View {
 
     private var hero: some View {
         ZStack(alignment: .bottom) {
-            RemoteImage(url: coverURL, sfwRadius: 30)
+            RemoteImage(url: coverURL, sfwRadius: 10)
                 .aspectRatio(16 / 9, contentMode: .fit)
             LinearGradient(colors: [.clear, PeachTheme.background], startPoint: .center, endPoint: .bottom)
                 .allowsHitTesting(false)

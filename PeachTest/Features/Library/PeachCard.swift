@@ -46,7 +46,7 @@ struct PeachCard: View {
             }
             HStack(alignment: .top, spacing: 10) {
                 if let actor = item.performerRefs.first, actor.hasImage == true {
-                    RemoteImage(url: api.entityImageURL(kind: "performer", id: actor.id, version: actor.imageVersion))
+                    RemoteImage(url: api.entityImageURL(kind: "performer", id: actor.id, version: actor.imageVersion), sfwRadius: 5)
                         .frame(width: 36, height: 36).clipShape(Circle())
                 }
                 VStack(alignment: .leading, spacing: 9) {

@@ -227,11 +227,11 @@ private struct WallArtwork: View {
                 if image == .thumbnail, let thumbnail {
                     Image(uiImage: thumbnail).resizable().scaledToFill()
                         .frame(width: proxy.size.width, height: proxy.size.height)
-                        .sfwBlur(preferences.sfw, radius: 26)
+                        .sfwBlur(preferences.sfw, radius: 8)
                 } else if ratio < 1 {
                     CoverPoster(item: item, api: api)
                 } else {
-                    RemoteImage(url: api.coverURL(code: item.coverKey.isEmpty ? item.displayNumber : item.coverKey), sfwRadius: 26)
+                    RemoteImage(url: api.coverURL(code: item.coverKey.isEmpty ? item.displayNumber : item.coverKey), sfwRadius: 8)
                 }
             }.frame(width: proxy.size.width, height: proxy.size.height).clipped()
         }

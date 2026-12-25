@@ -190,7 +190,7 @@ struct PreviewFilmstrip: View {
                             PeachTheme.surface
                             Image(uiImage: image).resizable().scaledToFit()
                         }
-                        .sfwBlur(preferences.sfw, radius: 22)
+                        .sfwBlur(preferences.sfw, radius: 8)
                     case .failed(let error):
                         Image(systemName: "photo.badge.exclamationmark").foregroundStyle(.secondary)
                             .accessibilityLabel("原图读取失败，点按重试").accessibilityHint(error)
@@ -263,7 +263,7 @@ struct PreviewFilmstrip: View {
                     if zoomed { zoomedIndices.insert(index) }
                     else { zoomedIndices.remove(index) }
                 }
-                .sfwBlur(preferences.sfw, radius: 30)
+                .sfwBlur(preferences.sfw, radius: 12)
             case .failed(let error):
                 Button("原图读取失败，重试") { retry(request) }.accessibilityHint(error)
             case nil:

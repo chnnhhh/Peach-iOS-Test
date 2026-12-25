@@ -39,7 +39,7 @@ struct CoverPoster: View {
                         Image(uiImage: front).resizable().scaledToFit()
                             .frame(width: geometry.size.width, height: geometry.size.height)
                     }
-                    .sfwBlur(preferences.sfw, radius: 30)
+                    .sfwBlur(preferences.sfw, radius: 10)
                 } else {
                     Image(systemName: "film").font(.largeTitle).foregroundStyle(.white.opacity(0.3))
                 }

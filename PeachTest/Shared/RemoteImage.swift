@@ -72,15 +72,16 @@ final class PeachImageCache {
 }
 
 extension View {
-    /// Matches Peach Web's `body.censor img` filter: `blur(30px) saturate(0.3) brightness(0.6)`.
-    /// Uses linear RGB multiplication (`0.6`) so shadows stay soft rather than crushing to black.
+    /// Preset A (light soft-focus) SFW filter: `small r=6 / big r=10, saturation=0.92, brightness=0.94`.
+    /// Flattens sublayers via `compositingGroup()` before blurring so letterboxed images never produce dark artifacts.
     @ViewBuilder
-    func sfwBlur(_ active: Bool, radius: CGFloat = 26) -> some View {
+    func sfwBlur(_ active: Bool, radius: CGFloat = 6) -> some View {
         if active {
             self
+                .compositingGroup()
                 .blur(radius: radius, opaque: true)
-                .saturation(0.3)
-                .colorMultiply(Color(white: 0.6))
+                .saturation(0.92)
+                .colorMultiply(Color(white: 0.94))
         } else {
             self
         }
@@ -90,7 +91,7 @@ extension View {
 struct RemoteImage: View {
     let url: URL?
     var contentMode: ContentMode = .fill
-    var sfwRadius: CGFloat = 24
+    var sfwRadius: CGFloat = 6
 
     @State private var image: UIImage?
 

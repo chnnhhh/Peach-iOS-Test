@@ -115,10 +115,10 @@ struct EntityAvatar: View {
         ZStack {
             Circle().fill(PeachTheme.surface)
             if EntityKind.canonical(kind) == "studio", facet.hasLogo == true {
-                RemoteImage(url: api.logoURL(studio: facet.key, version: facet.logoVersion), contentMode: .fit)
+                RemoteImage(url: api.logoURL(studio: facet.key, version: facet.logoVersion), contentMode: .fit, sfwRadius: 5)
                     .clipShape(Circle())
             } else if let id = facet.entityID, facet.hasImage == true {
-                RemoteImage(url: api.entityImageURL(kind: kind, id: id, version: facet.imageVersion))
+                RemoteImage(url: api.entityImageURL(kind: kind, id: id, version: facet.imageVersion), sfwRadius: 5)
                     .clipShape(Circle())
             } else {
                 Text(String(facet.key.prefix(1)))
@@ -242,7 +242,7 @@ struct EntityDetailView: View {
             ZStack {
                 Circle().fill(PeachTheme.surface)
                 if let entity, entity.hasImage {
-                    RemoteImage(url: api.entityImageURL(kind: kind, id: entity.id, version: entity.imageVersion))
+                    RemoteImage(url: api.entityImageURL(kind: kind, id: entity.id, version: entity.imageVersion), sfwRadius: 5)
                         .clipShape(Circle())
                 } else {
                     Text(String(name.prefix(1))).font(.largeTitle.weight(.semibold)).foregroundStyle(.white.opacity(0.55))
