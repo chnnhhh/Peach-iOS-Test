@@ -34,21 +34,38 @@ struct NavigationRailLayout {
     }
 }
 
+struct DuoOcclusionRegion: Equatable, Sendable {
+    /// Visual bounding box of the system status/signal occlusion (`region.frame`).
+    let frame: CGRect
+    /// Margin-expanded clearance box (`frame` expanded by `region.margins`).
+    let paddedFrame: CGRect
+
+    init(frame: CGRect, paddedFrame: CGRect? = nil) {
+        self.frame = frame
+        self.paddedFrame = paddedFrame ?? frame
+    }
+}
+
 /// Positions a floating circular back/close button in full-window coordinates
 /// (`GeometryReader` with `.ignoresSafeArea()`), aligned horizontally with the
-/// Duo top-right status/signal occlusion and placed cleanly underneath it.
+/// Duo top-right status/signal occlusion visual center (`region.frame.midX`)
+/// and placed cleanly underneath its clearance box (`paddedFrame.maxY`).
 struct RightBackButtonLayout: Equatable, Sendable {
     let centerX: CGFloat
     let centerY: CGFloat
     static let diameter: CGFloat = 46
     static let occlusionGap: CGFloat = 14
+    /// On iPhone Duo, the top-right status occlusion rect extends flush to the
+    /// bezel (`maxX == windowWidth`), while the visible time/signal ring sits
+    /// 6pt inward from the rect's center to clear the rounded corner radius.
+    static let bezelFlushOpticalInset: CGFloat = 6
 
     init?(
         windowSize: CGSize,
         trailing: CGFloat,
         topSafeArea: CGFloat,
         regular: Bool,
-        obstructions: [CGRect],
+        obstructions: [DuoOcclusionRegion],
         alwaysUseRight: Bool = false
     ) {
         let contentWidth = max(0, windowSize.width - trailing)
@@ -58,17 +75,19 @@ struct RightBackButtonLayout: Equatable, Sendable {
         let stripWidth = max(72, trailing)
         let rightZoneMinX = windowSize.width - stripWidth - 20
         let topRightOcclusions = obstructions.filter {
-            $0.width > 0 && $0.height > 0
-                && $0.maxX > rightZoneMinX
-                && $0.minX < windowSize.width
-                && $0.minY < max(windowSize.height * 0.45, 240)
+            $0.paddedFrame.width > 0 && $0.paddedFrame.height > 0
+                && $0.paddedFrame.maxX > rightZoneMinX
+                && $0.paddedFrame.minX < windowSize.width
+                && $0.paddedFrame.minY < max(windowSize.height * 0.45, 240)
         }
-        if let union = topRightOcclusions.reduce(CGRect?.none, { acc, rect in acc?.union(rect) ?? rect }) {
-            centerX = min(max(Self.diameter / 2 + 8, union.midX), windowSize.width - Self.diameter / 2 - 8)
-            centerY = union.maxY + Self.occlusionGap + Self.diameter / 2
+        if let visualUnion = topRightOcclusions.reduce(CGRect?.none, { acc, region in acc?.union(region.frame) ?? region.frame }),
+           let clearanceUnion = topRightOcclusions.reduce(CGRect?.none, { acc, region in acc?.union(region.paddedFrame) ?? region.paddedFrame }) {
+            let opticalInset: CGFloat = visualUnion.maxX >= windowSize.width - 1 ? Self.bezelFlushOpticalInset : 0
+            centerX = min(max(Self.diameter / 2 + 8, visualUnion.midX - opticalInset), windowSize.width - Self.diameter / 2 - 8)
+            centerY = clearanceUnion.maxY + Self.occlusionGap + Self.diameter / 2
         } else {
             // Fallback when status bar is hidden (e.g. fullscreen player) or no occlusion is reported.
-            let rightInset = trailing >= 60 ? trailing / 2 : 36
+            let rightInset = trailing >= 60 ? trailing / 2 + Self.bezelFlushOpticalInset : 48
             centerX = windowSize.width - rightInset
             centerY = max(topSafeArea, 14) + 12 + Self.diameter / 2
         }

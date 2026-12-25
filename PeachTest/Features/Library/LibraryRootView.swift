@@ -57,6 +57,7 @@ struct LibraryRootView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     if let rail {
                         sideBar
+                            .offset(x: -RightBackButtonLayout.bezelFlushOpticalInset)
                             .frame(width: rail.width)
                             .padding(.top, rail.centerY - NavigationRailLayout.height / 2)
                             .frame(maxHeight: .infinity, alignment: .top)

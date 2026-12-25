@@ -33,20 +33,25 @@ extension View {
     }
 }
 
-func duoOcclusionRects(in geometry: GeometryProxy) -> [CGRect] {
+func duoOcclusionRegions(in geometry: GeometryProxy) -> [DuoOcclusionRegion] {
     if #available(iOS 27.1, *) {
         return geometry.reservedRegions(kind: .occlusion).map { region in
             let frame = region.frame
             let margins = region.margins
-            return CGRect(
+            let padded = CGRect(
                 x: frame.minX - margins.leading,
                 y: frame.minY - margins.top,
                 width: frame.width + margins.leading + margins.trailing,
                 height: frame.height + margins.top + margins.bottom
             )
+            return DuoOcclusionRegion(frame: frame, paddedFrame: padded)
         }
     }
     return []
+}
+
+func duoOcclusionRects(in geometry: GeometryProxy) -> [CGRect] {
+    duoOcclusionRegions(in: geometry).map(\.paddedFrame)
 }
 
 struct DuoGlassCircleButton: View {
@@ -87,7 +92,7 @@ private struct DuoRightBackButtonModifier: ViewModifier {
             .navigationBarBackButtonHidden(alwaysUseRight || hidesSystemBack || horizontalSizeClass == .regular)
             .overlay {
                 GeometryReader { geometry in
-                    let obstructions = duoOcclusionRects(in: geometry)
+                    let obstructions = duoOcclusionRegions(in: geometry)
                     let layout = RightBackButtonLayout(
                         windowSize: geometry.size,
                         trailing: geometry.safeAreaInsets.trailing,
@@ -99,14 +104,8 @@ private struct DuoRightBackButtonModifier: ViewModifier {
                     ZStack(alignment: .topLeading) {
                         Color.clear
                             .allowsHitTesting(false)
-                            .onAppear {
-                                updateBackVisibility(layout != nil)
-                                logLayout(geometry: geometry, obstructions: obstructions, layout: layout)
-                            }
-                            .onChange(of: layout) { _, next in
-                                updateBackVisibility(next != nil)
-                                logLayout(geometry: geometry, obstructions: obstructions, layout: next)
-                            }
+                            .onAppear { updateBackVisibility(layout != nil) }
+                            .onChange(of: layout) { _, next in updateBackVisibility(next != nil) }
                         if let layout {
                             DuoGlassCircleButton(icon: icon, label: label) {
                                 if let action { action() } else { dismiss() }
@@ -118,17 +117,6 @@ private struct DuoRightBackButtonModifier: ViewModifier {
                 }
                 .ignoresSafeArea()
             }
-    }
-
-    private func logLayout(geometry: GeometryProxy, obstructions: [CGRect], layout: RightBackButtonLayout?) {
-        let obs = obstructions.map { "(\(Int($0.minX)),\(Int($0.minY)),\(Int($0.width))x\(Int($0.height)))" }.joined(separator: ",")
-        let pos = layout.map { "(\(Int($0.centerX)),\(Int($0.centerY)))" } ?? "nil"
-        PeachRuntimeLogger.shared.log(
-            "DuoRightBack layout label=\(label) win=\(Int(geometry.size.width))x\(Int(geometry.size.height)) insets=t:\(Int(geometry.safeAreaInsets.top)),r:\(Int(geometry.safeAreaInsets.trailing)) obs=[\(obs)] pos=\(pos)",
-            level: .debug,
-            category: "layout",
-            source: "DuoGlassChrome"
-        )
     }
 
     private func updateBackVisibility(_ active: Bool) {

@@ -53,21 +53,27 @@ final class NavigationRailLayoutTests: XCTestCase {
             trailing: 81,
             topSafeArea: 0,
             regular: false,
-            obstructions: [CGRect(x: 390, y: 0, width: 64, height: 170)]
+            obstructions: [DuoOcclusionRegion(
+                frame: CGRect(x: 396, y: 12, width: 46, height: 144),
+                paddedFrame: CGRect(x: 390, y: 0, width: 76, height: 170)
+            )]
         ))
-        XCTAssertEqual(folded.centerX, 422)
+        XCTAssertEqual(folded.centerX, 419)
         XCTAssertEqual(folded.centerY, 170 + RightBackButtonLayout.occlusionGap + RightBackButtonLayout.diameter / 2)
 
-        // Unfolded Duo inner screen (full window 960x669, trailing 81) with top-right status occlusion
+        // Unfolded Duo inner screen (full window 951x669) with bezel-flush occlusion (867..951)
         let unfoldedWithOcclusion = try XCTUnwrap(RightBackButtonLayout(
-            windowSize: CGSize(width: 960, height: 669),
-            trailing: 81,
-            topSafeArea: 54,
+            windowSize: CGSize(width: 951, height: 669),
+            trailing: 0,
+            topSafeArea: 0,
             regular: true,
-            obstructions: [CGRect(x: 885, y: 12, width: 64, height: 144)]
+            obstructions: [DuoOcclusionRegion(
+                frame: CGRect(x: 867, y: 0, width: 84, height: 124),
+                paddedFrame: CGRect(x: 867, y: 0, width: 84, height: 124)
+            )]
         ))
-        XCTAssertEqual(unfoldedWithOcclusion.centerX, 917)
-        XCTAssertEqual(unfoldedWithOcclusion.centerY, 156 + RightBackButtonLayout.occlusionGap + RightBackButtonLayout.diameter / 2)
+        XCTAssertEqual(unfoldedWithOcclusion.centerX, 903)
+        XCTAssertEqual(unfoldedWithOcclusion.centerY, 124 + RightBackButtonLayout.occlusionGap + RightBackButtonLayout.diameter / 2)
 
         // Unfolded Duo / wide screen with status bar hidden (no occlusion)
         let unfoldedNoOcclusion = try XCTUnwrap(RightBackButtonLayout(
@@ -77,7 +83,7 @@ final class NavigationRailLayoutTests: XCTestCase {
             regular: true,
             obstructions: []
         ))
-        XCTAssertEqual(unfoldedNoOcclusion.centerX, 915)
+        XCTAssertEqual(unfoldedNoOcclusion.centerX, 903)
         XCTAssertEqual(unfoldedNoOcclusion.centerY, 14 + 12 + RightBackButtonLayout.diameter / 2)
 
         // Standard narrow iPhone keeps default nav back unless alwaysUseRight is set
@@ -96,7 +102,7 @@ final class NavigationRailLayoutTests: XCTestCase {
             obstructions: [],
             alwaysUseRight: true
         ))
-        XCTAssertEqual(forced.centerX, 354)
+        XCTAssertEqual(forced.centerX, 342)
         XCTAssertEqual(forced.centerY, 59 + 12 + RightBackButtonLayout.diameter / 2)
     }
 }
