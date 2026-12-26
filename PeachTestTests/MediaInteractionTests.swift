@@ -123,6 +123,20 @@ final class MediaInteractionTests: XCTestCase {
         XCTAssertTrue(seek.observe(position: 12.2, displayedPictures: 33, playing: true))
     }
 
+    func testSeekWaitsForRenderedVideoEvenWhenVLCReportsQueuedPictures() {
+        var seek = VLCSeekConfirmation(target: 12_000, displayedBeforeJump: 30, origin: 2)
+        XCTAssertFalse(seek.observe(position: 12, displayedPictures: 35, playing: true, renderedFrames: 40))
+        XCTAssertFalse(seek.observe(position: 12, displayedPictures: 35, playing: true, renderedFrames: 41))
+        XCTAssertTrue(seek.observe(position: 12.03, displayedPictures: 35, playing: true, renderedFrames: 42))
+    }
+
+    func testSeekCanConfirmBeforeBatchedStatisticsOrClockUpdate() {
+        var seek = VLCSeekConfirmation(target: 12_000, displayedBeforeJump: 30, origin: 2)
+        XCTAssertFalse(seek.observe(position: 12, displayedPictures: 30, playing: true, renderedFrames: 80))
+        XCTAssertFalse(seek.observe(position: 12, displayedPictures: 30, playing: true, renderedFrames: 0))
+        XCTAssertTrue(seek.observe(position: 12, displayedPictures: 30, playing: true, renderedFrames: 3))
+    }
+
     func testVLCPausedSeekAndOtherModesStillUseTheClock() {
         var paused = VLCSeekConfirmation(target: 12_000, displayedBeforeJump: 30)
         XCTAssertTrue(paused.observe(position: 12, displayedPictures: 30, playing: false))

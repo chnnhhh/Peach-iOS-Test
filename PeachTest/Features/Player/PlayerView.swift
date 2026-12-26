@@ -257,7 +257,7 @@ struct PlayerView: View {
             if fullscreen { controls.noteActivity() }
             if startsSequence { skipAnchor = model.currentTime }
             // Seek callbacks may still be reporting the old position during rapid taps.
-            model.seek(to: skipAnchor + offset)
+            model.seek(to: skipAnchor + offset, interactive: true)
             let seconds = Int((model.currentTime - skipAnchor).rounded())
             showPlaybackFeedback(.seek(seconds: seconds, forward: offset > 0))
         }

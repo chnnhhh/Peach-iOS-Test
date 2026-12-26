@@ -3,6 +3,45 @@ import AVFoundation
 import Combine
 import Foundation
 
+/// Give a moving player some latitude on longer gestures. Keep fine adjustments,
+/// the ends of the timeline and explicit destinations exact.
+struct InteractiveSeek {
+    let target: Double
+    let tolerance: Double
+
+    init(target: Double, origin: Double, duration: Double, enabled: Bool) {
+        self.target = target
+        let limit = 2.0
+        let canSnap = abs(target - origin) >= 2 * limit && target > limit && duration - target > limit
+        tolerance = enabled && canSnap ? limit : 0
+    }
+
+    /// VLC's unrestricted fast seek may land an entire GOP early. Only snap
+    /// when the MP4 track already probed by AVFoundation gives us a sync point.
+    func localTarget(using cursor: AVSampleCursor?) -> Double {
+        guard tolerance > 0, let cursor else { return target }
+        let start = CMTime(seconds: target - tolerance, preferredTimescale: 1_000)
+        cursor.step(byPresentationTime: start - cursor.presentationTimeStamp, wasPinned: nil)
+        var closest: Double?
+        // Bound the work even for malformed timestamps or very high frame rates.
+        for _ in 0..<256 {
+            let pts = cursor.presentationTimeStamp.seconds
+            guard pts.isFinite, pts <= target + tolerance else { break }
+            if cursor.currentSampleSyncInfo.sampleIsFullSync.boolValue {
+                // Round into the sync sample so VLC doesn't select the preceding GOP.
+                let candidate = (pts * 1_000).rounded(.up) / 1_000
+                if abs(candidate - target) <= tolerance,
+                   closest.map({ abs(candidate - target) < abs($0 - target) }) ?? true {
+                    closest = candidate
+                }
+                if candidate >= target { break }
+            }
+            guard cursor.stepInPresentationOrder(byCount: 1) == 1 else { break }
+        }
+        return closest ?? target
+    }
+}
+
 /// Player state shared by the detail stage, the wall and immersive mode.
 ///
 /// It mirrors the 0.52.0 web player: one stream session per mount, a resume
@@ -73,6 +112,8 @@ final class PlaybackController: ObservableObject {
     private var lastTick: Date?
     private var lastActivityAt = Date.distantPast
     private var pendingResume: Double?
+    private var fallbackCursor: AVSampleCursor?
+    private var pendingAVSeek: UUID?
     private var endObserver: NSObjectProtocol?
     private var failedToEndObserver: NSObjectProtocol?
     private var accessLogObserver: NSObjectProtocol?
@@ -169,7 +210,8 @@ final class PlaybackController: ObservableObject {
         if item.canProbeOriginalWithAVFoundation {
             var asset = AVURLAsset(url: source)
             do {
-                if try await Self.hasDecodableVideo(in: asset) {
+                let tracks = try await asset.loadTracks(withMediaType: .video)
+                if try await Self.hasDecodableVideo(in: tracks) {
                     guard canInstallStream(for: requestedSession) else { return }
                     if previewOnly, (item.name as NSString).pathExtension.lowercased() == "mp4",
                        let cached = try? await PreviewRangeSource.open(origin: api.baseURL, identity: item.mediaCacheIdentity, fetch: { [api] range, version in
@@ -184,6 +226,10 @@ final class PlaybackController: ObservableObject {
                     install(asset, note: "原文件直放", originalURL: source)
                     return
                 }
+                guard canInstallStream(for: requestedSession) else { return }
+                if !previewOnly, tracks.count == 1 {
+                    fallbackCursor = tracks.first?.makeSampleCursorAtFirstSampleInDecodeOrder()
+                }
             } catch where Self.isFormatFailure(error) {
                 PeachRuntimeLogger.shared.log(
                     "AVFoundation 探测格式不支持 id=\(item.id)，转交 VLC: \(error.localizedDescription)",
@@ -197,9 +243,9 @@ final class PlaybackController: ObservableObject {
         installLocalPlayer(for: source)
     }
 
-    private static func hasDecodableVideo(in asset: AVURLAsset) async throws -> Bool {
+    private static func hasDecodableVideo(in tracks: [AVAssetTrack]) async throws -> Bool {
         // An asset can be playable with just its audio even if no video track can be decoded.
-        for track in try await asset.loadTracks(withMediaType: .video) {
+        for track in tracks {
             if try await track.load(.isDecodable) { return true }
         }
         return false
@@ -354,13 +400,15 @@ final class PlaybackController: ObservableObject {
 
     var climaxPosition: Double? { isScrubbing ? nil : reportingPosition }
 
-    func seek(to time: Double, completion: (() -> Void)? = nil) {
-        guard hasVideoSurface else { completion?(); return }
+    func seek(to time: Double, interactive: Bool = false, completion: (@MainActor @Sendable () -> Void)? = nil) {
+        guard hasVideoSurface, time.isFinite else { completion?(); return }
         seekPreview = nil
         let clamped = max(0, min(time, duration > 0 ? duration : time))
+        let request = InteractiveSeek(target: clamped, origin: currentTime, duration: duration,
+                                      enabled: interactive && intent.mayPlay && !previewOnly)
         currentTime = clamped
         if let localPlayer {
-            localPlayer.seek(to: clamped) { [weak self, weak localPlayer] reached in
+            localPlayer.seek(to: request.localTarget(using: fallbackCursor)) { [weak self, weak localPlayer] reached in
                 defer { completion?() }
                 guard let self, let localPlayer, self.localPlayer === localPlayer, !self.stopped,
                       let reached else { return }
@@ -371,16 +419,27 @@ final class PlaybackController: ObservableObject {
             }
             return
         }
-        player?.seek(to: CMTime(seconds: clamped, preferredTimescale: 600),
-                     toleranceBefore: .zero, toleranceAfter: .zero)
-        seeks += 1
-        if !previewOnly { PlayerMemory.shared.save(clamped, for: item.id) }
-        flushActivity()
-        completion?()
+        guard let player else { completion?(); return }
+        let id = UUID()
+        pendingAVSeek = id
+        let tolerance = CMTime(seconds: request.tolerance, preferredTimescale: 600)
+        player.seek(to: CMTime(seconds: clamped, preferredTimescale: 600),
+                    toleranceBefore: tolerance, toleranceAfter: tolerance) { [weak self] finished in
+            Task { @MainActor in
+                defer { completion?() }
+                guard let self, self.pendingAVSeek == id, !self.stopped, let player = self.player else { return }
+                self.pendingAVSeek = nil
+                let reached = player.currentTime().seconds
+                guard finished, reached.isFinite else { return }
+                self.currentTime = reached
+                self.seeks += 1
+                self.flushActivity()
+            }
+        }
     }
 
     func skip(by seconds: Double) {
-        seek(to: currentTime + seconds)
+        seek(to: currentTime + seconds, interactive: true)
     }
 
     func setPictureInPicture(_ active: Bool) {
@@ -432,7 +491,7 @@ final class PlaybackController: ObservableObject {
         let pausedForScrub = intent.scrubbing
         isScrubbing = false
         intent.scrubbing = false
-        seek(to: time)
+        seek(to: time, interactive: true)
         if pausedForScrub { applyPlaybackIntent() }
     }
 
@@ -480,6 +539,7 @@ final class PlaybackController: ObservableObject {
         localPlayer?.onEvent = nil
         localPlayer?.stop()
         localPlayer = nil
+        fallbackCursor = nil
         avOriginalURL = nil
         cachedPreview?.cancel(); cachedPreview = nil
         player = nil
@@ -534,6 +594,7 @@ final class PlaybackController: ObservableObject {
 
     private var reportingPosition: Double? {
         if let localPlayer { return localPlayer.reportingPosition }
+        guard pendingAVSeek == nil else { return nil }
         return player?.currentTime().seconds
     }
 
@@ -699,7 +760,7 @@ final class PlaybackController: ObservableObject {
             let seconds = time.seconds
             guard seconds.isFinite else { return }
             Task { @MainActor in
-                guard let self, !self.stopped, self.player === player else { return }
+                guard let self, !self.stopped, self.player === player, self.pendingAVSeek == nil else { return }
                 self.currentTime = seconds
             }
         }
@@ -933,6 +994,7 @@ final class PlaybackController: ObservableObject {
     }
 
     private func removeObservers() {
+        pendingAVSeek = nil
         if let timeObserver, let player { player.removeTimeObserver(timeObserver) }
         timeObserver = nil
         itemStatus = nil

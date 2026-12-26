@@ -2,8 +2,10 @@ struct VLCSeekConfirmation {
     let target: Int32
     var displayedBeforeJump: UInt64?
     var origin: Double? = nil
+    private(set) var renderedAtJump: Int?
 
-    mutating func observe(position: Double, displayedPictures: UInt64?, playing: Bool) -> Bool {
+    mutating func observe(position: Double, displayedPictures: UInt64?, playing: Bool,
+                          renderedFrames: Int? = nil) -> Bool {
         let targetSeconds = Double(target) / 1_000
         let distance = abs(position - targetSeconds)
         let arrived: Bool
@@ -18,12 +20,23 @@ struct VLCSeekConfirmation {
             arrived = distance < min(12.0, max(1.0, targetSeconds * 0.5))
         }
         guard arrived else {
+            renderedAtJump = renderedFrames
             if let previous = displayedBeforeJump, let displayedPictures {
                 displayedBeforeJump = max(previous, displayedPictures)
             }
             return false
         }
         guard playing, let displayedBeforeJump else { return true }
+        // VLC reports the requested time immediately, and its batched picture count
+        // can still include the old queue. Sample the renderer *after* the flush.
+        if let renderedFrames {
+            guard let baseline = renderedAtJump, renderedFrames >= baseline else {
+                renderedAtJump = renderedFrames
+                return false
+            }
+            let added = renderedFrames - baseline
+            return added > 0 && (distance >= 0.001 || added >= 3)
+        }
         return (displayedPictures ?? 0) > displayedBeforeJump
     }
 }
@@ -53,6 +66,7 @@ final class VLCOriginalPlayer: LocalOriginalPlayer {
     private var pulse: Task<Void, Never>?
     private var pendingSeek: Seek?
     private let confirmsSeekFrames: Bool
+    private let previewOnly: Bool
     private let useAVFormat: Bool
     private var audioSyncLease: VLCAVSampleAudioSyncBridge.Lease?
     private var playCallMilliseconds: Int?
@@ -64,6 +78,7 @@ final class VLCOriginalPlayer: LocalOriginalPlayer {
     private struct Seek {
         let target: Int32
         let completion: (Double?) -> Void
+        let requestedAt = ContinuousClock.now
         var confirmation: VLCSeekConfirmation?
         var deadline: ContinuousClock.Instant?
     }
@@ -76,6 +91,7 @@ final class VLCOriginalPlayer: LocalOriginalPlayer {
     init(url: URL, decoder: LocalOriginalDecoder, confirmsSeekFrames: Bool = false, mutedOnly: Bool = false,
          useAVFormat: Bool = false) {
         self.confirmsSeekFrames = confirmsSeekFrames
+        self.previewOnly = mutedOnly
         self.useAVFormat = useAVFormat
         self.muted = mutedOnly
         _ = Self.installLogSink
@@ -198,6 +214,12 @@ final class VLCOriginalPlayer: LocalOriginalPlayer {
             source: "VLCOriginalPlayer"
         )
         applyMute(to: player)
+        // Wake an existing sleeping pulse on release. Startup/resume still goes
+        // through the seekable and initial-frame checks in updateSeek.
+        if hasFrame && !previewOnly {
+            pulse?.cancel()
+            pulse = nil
+        }
         updatePulse()
     }
 
@@ -234,13 +256,32 @@ final class VLCOriginalPlayer: LocalOriginalPlayer {
         pulse = Task { [weak self] in
             while !Task.isCancelled {
                 guard self != nil else { return }
-                self?.poll()
-                do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
+                var renderedFrames: Int?
+                if #available(iOS 17.4, *), self?.needsRendererSample == true,
+                   let renderer = self?.pictureInPictureLayer?.sampleBufferRenderer,
+                   let metrics = await renderer.videoPerformanceMetrics {
+                    renderedFrames = metrics.totalNumberOfFrames - metrics.numberOfDroppedFrames
+                }
+                guard !Task.isCancelled else { return }
+                self?.poll(renderedFrames: renderedFrames)
+                let interval = self?.isInteractiveSeek == true ? 20 : 200
+                do { try await Task.sleep(for: .milliseconds(interval)) } catch { return }
             }
         }
     }
 
-    private func poll() {
+    // Only accelerate a warm seek. Slow connections and normal playback keep
+    // the low-frequency pulse and the existing VLC statistics fallback.
+    private var isInteractiveSeek: Bool {
+        guard !previewOnly, hasFrame, let seek = pendingSeek else { return false }
+        return seek.requestedAt.duration(to: .now) < .seconds(1)
+    }
+
+    private var needsRendererSample: Bool {
+        confirmsSeekFrames && playbackRequested && isInteractiveSeek && pendingSeek?.confirmation != nil
+    }
+
+    private func poll(renderedFrames: Int?) {
         guard let player else { return }
         resumeFailedDisplayIfNeeded()
         let state = player.state
@@ -270,7 +311,9 @@ final class VLCOriginalPlayer: LocalOriginalPlayer {
             updatePulse()
             return
         }
-        updateSeek(on: player, displayedPictures: statistics?.displayedPictures, canRetryInSoftware: canRetryInSoftware)
+        let wasWaiting = pendingSeek?.confirmation != nil
+        updateSeek(on: player, displayedPictures: statistics?.displayedPictures, renderedFrames: renderedFrames,
+                   canRetryInSoftware: canRetryInSoftware)
         guard self.player != nil else { return }
         markFirstFrameIfReady(displayedCount: displayedCount)
         if let deadline = firstFrameDeadline, ContinuousClock.now >= deadline {
@@ -286,6 +329,9 @@ final class VLCOriginalPlayer: LocalOriginalPlayer {
             return
         }
         applyMute(to: player)
+        // The UI already knows a seek is pending. Don't publish identical
+        // duration/playback samples at the temporary confirmation frequency.
+        if wasWaiting && isInteractiveSeek { return }
         onEvent?(.sample(position: reportingPosition, duration: total,
                         playing: playbackRequested && player.isPlaying && reportingPosition != nil,
                         hasFrame: hasFrame))
@@ -320,7 +366,8 @@ final class VLCOriginalPlayer: LocalOriginalPlayer {
         )
     }
 
-    private func updateSeek(on player: VLCMediaPlayer, displayedPictures: UInt64?, canRetryInSoftware: Bool) {
+    private func updateSeek(on player: VLCMediaPlayer, displayedPictures: UInt64?, renderedFrames: Int?,
+                            canRetryInSoftware: Bool) {
         guard var seek = pendingSeek else { return }
         if seek.confirmation == nil {
             guard player.isSeekable else { return }
@@ -344,10 +391,12 @@ final class VLCOriginalPlayer: LocalOriginalPlayer {
         }
         // A native clock jump can precede the next video frame.
         let displayFailed = confirmsSeekFrames && pictureInPictureLayer?.status == .failed
-        if !displayFailed && seek.confirmation?.observe(position: position, displayedPictures: displayedPictures, playing: playbackRequested) == true {
+        if !displayFailed && seek.confirmation?.observe(position: position, displayedPictures: displayedPictures,
+                                                        playing: playbackRequested, renderedFrames: renderedFrames) == true {
             pendingSeek = nil
+            applyMute(to: player)
             PeachRuntimeLogger.shared.log(
-                "VLC 跳转确认完成 targetMs=\(seek.target) pos=\(String(format: "%.2f", position))s",
+                "VLC 跳转确认完成 targetMs=\(seek.target) pos=\(String(format: "%.2f", position))s elapsedMs=\(elapsedMilliseconds(since: seek.requestedAt))",
                 level: .debug,
                 category: "player.vlc",
                 source: "VLCOriginalPlayer"

@@ -5,6 +5,53 @@ import XCTest
 
 @MainActor
 final class OriginalPlaybackTests: XCTestCase {
+    func testInteractiveSeekOnlySnapsToAnAvailableSyncSampleWithinTwoSeconds() async throws {
+        let url = try XCTUnwrap(Bundle.module.url(forResource: "avc-tail", withExtension: "mp4", subdirectory: "Fixtures"))
+        let asset = AVURLAsset(url: url)
+        let tracks = try await asset.loadTracks(withMediaType: .video)
+        let cursor = try XCTUnwrap(tracks.first?.makeSampleCursorAtFirstSampleInDecodeOrder())
+        func target(_ time: Double, origin: Double = 0, enabled: Bool = true) -> Double {
+            InteractiveSeek(target: time, origin: origin, duration: 24, enabled: enabled).localTarget(using: cursor)
+        }
+        XCTAssertEqual(target(15), 16.667, accuracy: 0.002)
+        XCTAssertEqual(target(10, origin: 21), 8.334, accuracy: 0.002)
+        XCTAssertEqual(target(12), 12)
+        XCTAssertEqual(target(8, origin: 7), 8)
+        XCTAssertEqual(target(15, enabled: false), 15)
+        XCTAssertEqual(InteractiveSeek(target: 15, origin: 0, duration: 24, enabled: true).localTarget(using: nil), 15)
+        XCTAssertEqual(InteractiveSeek(target: 23, origin: 0, duration: 24, enabled: true).tolerance, 0)
+    }
+
+    func testLatestAVSeekReportsItsActualLandingAndMarksRemainExact() async throws {
+        let fixture = try OriginalPlaybackFixture()
+        defer { fixture.stop() }
+        let controller = try fixture.controller()
+        defer { controller.stop(); PlayerMemory.shared.clear(42001) }
+        await controller.activate()
+        let player = try XCTUnwrap(controller.player)
+        try await waitFor("playing") { controller.isPlaying }
+        controller.beginScrubbing(pausesPlayback: false)
+        controller.endScrubbing(at: 7)
+        controller.beginScrubbing(pausesPlayback: false)
+        controller.endScrubbing(at: 15)
+        try await waitFor("last seek is committed") {
+            guard let position = PlayerMemory.shared.position(for: 42001) else { return false }
+            return abs(position - 15) <= 2 && abs(player.currentTime().seconds - position) < 0.25
+        }
+        var completed = false
+        controller.seek(to: 7) { completed = true }
+        try await waitFor("exact mark") { completed }
+        XCTAssertEqual(controller.currentTime, 7, accuracy: 0.1)
+        XCTAssertEqual(PlayerMemory.shared.position(for: 42001) ?? -1, 7, accuracy: 0.1)
+        controller.pause()
+        controller.beginScrubbing(pausesPlayback: false)
+        controller.endScrubbing(at: 15)
+        try await waitFor("paused scrub remains exact") {
+            abs((PlayerMemory.shared.position(for: 42001) ?? -1) - 15) < 0.1
+        }
+        XCTAssertEqual(player.rate, 0)
+    }
+
     func testH264OriginalPlaysAndSeeksThroughReverseProxy() async throws {
         let fixture = try OriginalPlaybackFixture(upstreamOrigin: "http://peach-upstream.invalid:8900")
         defer { fixture.stop() }
