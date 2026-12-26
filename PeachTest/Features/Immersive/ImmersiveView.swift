@@ -108,7 +108,7 @@ struct ImmersiveView: View {
         .environmentObject(orientation)
         .sheet(item: $detailItem) { item in
             NavigationStack {
-                ItemDetailView(item: item, api: api)
+                ItemDetailView(item: item, api: api, activeTag: filter.tag)
                     .navigationDestination(for: EntityRoute.self) { route in
                         EntityDetailView(api: api, kind: route.kind, name: route.name, selectedTag: route.tag)
                     }

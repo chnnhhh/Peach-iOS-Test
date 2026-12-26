@@ -4,6 +4,8 @@ struct ItemDetailView: View {
     let item: PeachItem
     let api: PeachAPI
     let tagScope: EntityRoute?
+    let activeTag: String?
+    @State private var editing: PeachItem?
     @EnvironmentObject private var preferences: Preferences
     @StateObject private var model: ItemDetailModel
     @State private var playerPresented = false
@@ -12,10 +14,11 @@ struct ItemDetailView: View {
     @State private var toastID = UUID()
     @State private var busy = false
 
-    init(item: PeachItem, api: PeachAPI, tagScope: EntityRoute? = nil) {
+    init(item: PeachItem, api: PeachAPI, tagScope: EntityRoute? = nil, activeTag: String? = nil) {
         self.item = item
         self.api = api
         self.tagScope = tagScope
+        self.activeTag = activeTag ?? tagScope?.filter.tag
         _model = StateObject(wrappedValue: ItemDetailModel(api: api, item: item))
     }
 
@@ -43,6 +46,21 @@ struct ItemDetailView: View {
         .toolbarColorScheme(.dark, for: .navigationBar)
         .duoRightBackButton()
         .task { await model.load() }
+        .sheet(item: $editing) { original in
+            TagEditor(api: api, original: original) { selected in
+                let saved = try await api.saveTags(item: original, selected: selected)
+                model.accept(saved)
+                editing = nil
+                showToast("标签已更新", undo: nil)
+            } reload: {
+                editing = nil
+                await model.refresh()
+                showToast("作品已变化，请重新编辑", undo: nil)
+            }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+            .preferredColorScheme(.dark)
+        }
         .fullScreenCover(isPresented: $playerPresented) {
             PlayerView(item: current, api: api)
         }
@@ -168,18 +186,7 @@ struct ItemDetailView: View {
                 }
             }
 
-            if !current.tags.isEmpty {
-                section("标签") {
-                    FlowLayout(spacing: 7) {
-                        ForEach(current.tags, id: \.self) { value in
-                            NavigationLink(value: tagScope?.selectingTag(value) ?? EntityRoute(kind: "tag", name: value)) {
-                                facet(value, icon: nil)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
-            }
+            tagSection
 
             if current.progress > 0 {
                 section("观看进度") {
@@ -207,6 +214,55 @@ struct ItemDetailView: View {
             }
         }
         .padding(.horizontal, 20)
+    }
+
+    private var tagSection: some View {
+        let pinned = current.tags.filter { $0 == activeTag } + current.tags.filter { $0 != activeTag }
+        return VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                Text("标签").font(.caption.bold()).foregroundStyle(.secondary)
+                Spacer()
+                Button { editing = current } label: {
+                    Label(pinned.isEmpty ? "添加标签" : "编辑", systemImage: "pencil")
+                        .font(.subheadline).foregroundStyle(PeachTheme.coral)
+                }
+                .disabled(busy || current.mutationRevision == nil)
+            }
+            FlowLayout(spacing: 7) {
+                ForEach(pinned, id: \.self) { value in
+                    NavigationLink(value: tagScope?.selectingTag(value) ?? EntityRoute(kind: "tag", name: value)) {
+                        facet(value, icon: value == activeTag ? "line.3.horizontal.decrease" : nil)
+                            .overlay(Capsule().stroke(value == activeTag ? PeachTheme.coral : .clear))
+                    }
+                    .buttonStyle(.plain)
+                    .contextMenu {
+                        Button(role: .destructive) {
+                            Task { await changeTag(value, original: current, remove: true) }
+                        } label: { Label("从本片移除「\(value)」", systemImage: "minus.circle") }
+                        .disabled(busy || current.mutationRevision == nil)
+                    }
+                }
+            }
+        }
+    }
+
+    private func changeTag(_ value: String, original: PeachItem, remove: Bool) async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            let selected = remove ? original.tags.filter { $0 != value } : original.tags + [value]
+            let saved = try await api.saveTags(item: original, selected: selected)
+            model.accept(saved)
+            if remove {
+                showToast("已移除「\(value)」", undo: {
+                    Task { await changeTag(value, original: saved, remove: false) }
+                })
+            } else { showToast("已撤销", undo: nil) }
+        } catch {
+            await model.refresh()
+            showToast((error as? PeachAPIError)?.status == 409 ? "作品已变化，请重试" : error.localizedDescription, undo: nil)
+        }
     }
 
     private var ratingRow: some View {

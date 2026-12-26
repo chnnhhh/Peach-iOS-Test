@@ -69,6 +69,7 @@ struct LibraryRootView: View {
             .navigationBarHidden(true)
             .toolbar(.hidden, for: .navigationBar)
             .task {
+                if !libraries.isEmpty { await model.reconcileTags(); return }
                 model.attach(api)
                 await loadLibraries()
                 history = (try? await api.searchHistory()) ?? []
@@ -92,12 +93,12 @@ struct LibraryRootView: View {
                 }
             }
             .navigationDestination(for: PeachItem.self) { item in
-                ItemDetailView(item: item, api: api)
+                ItemDetailView(item: item, api: api, activeTag: tab == .library ? model.filter.tag : nil)
             }
-            .fullScreenCover(isPresented: $showImmersive) {
+            .fullScreenCover(isPresented: $showImmersive, onDismiss: { Task { await model.reconcileTags() } }) {
                 ImmersiveView(api: api, filter: model.filter, startID: nil)
             }
-            .fullScreenCover(isPresented: $showWall) {
+            .fullScreenCover(isPresented: $showWall, onDismiss: { Task { await model.reconcileTags() } }) {
                 VideoWallView(api: api, filter: model.filter)
             }
         }

@@ -366,6 +366,48 @@ final class PeachAPI: @unchecked Sendable {
         try await get("/api/playlist", query: [URLQueryItem(name: "id", value: String(id))])
     }
 
+    // Screens consume only edits since their last appearance. Keep the last
+    // result per asset so an undo before navigating back never removes a row.
+    @MainActor private var tagEdits: [Int: (version: Int, tags: [String])] = [:]
+    @MainActor private(set) var tagVersion = 0
+
+    @MainActor
+    func reconcileTags(_ items: inout [PeachItem], since version: inout Int, filter: String?) -> Int {
+        guard version != tagVersion else { return 0 }
+        let versionBefore = version
+        version = tagVersion
+        let oldCount = items.count
+        items = items.compactMap { item in
+            guard let edit = tagEdits[item.id], edit.version > versionBefore else { return item }
+            if let filter, item.tags.contains(filter), !edit.tags.contains(filter) { return nil }
+            var updated = item
+            updated.tags = edit.tags
+            return updated
+        }
+        return oldCount - items.count
+    }
+
+    @MainActor
+    func saveTags(item: PeachItem, selected: [String]) async throws -> PeachItem {
+        guard let revision = item.mutationRevision else {
+            throw PeachAPIError(message: "缺少作品版本，请重新打开详情")
+        }
+        let add = selected.filter { !item.tags.contains($0) }
+        let remove = item.tags.filter { !selected.contains($0) }
+        guard !add.isEmpty || !remove.isEmpty else { return item }
+        struct Saved: Decodable { let ok: Bool; let item: PeachItem }
+        let saved: Saved = try await post("/api/item-edit", body: [
+            "id": item.id, "expected_revision": revision,
+            "tags": ["add": add, "remove": remove]
+        ])
+        guard saved.ok, saved.item.id == item.id, let next = saved.item.mutationRevision, next > revision else {
+            throw PeachAPIError(message: "未确认保存结果，请刷新详情")
+        }
+        tagVersion += 1
+        tagEdits[item.id] = (tagVersion, saved.item.tags)
+        return saved.item
+    }
+
     // MARK: - Writes
 
     /// Peach's external-player ticket gives the local decoders the original Range stream.

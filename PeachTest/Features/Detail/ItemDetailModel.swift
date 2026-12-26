@@ -23,6 +23,10 @@ final class ItemDetailModel: ObservableObject {
         return nil
     }
 
+    func accept(_ saved: PeachItem) {
+        state = .loaded(saved)
+    }
+
     func load() async {
         if item == nil { state = .loading }
         do {

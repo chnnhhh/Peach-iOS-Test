@@ -67,7 +67,8 @@ struct PeachItem: Decodable, Identifiable, Hashable, Sendable {
     let height: Int?
     let size: Int64?
     let performers: [String]
-    let tags: [String]
+    var tags: [String]
+    let mutationRevision: Int?
     let hasCover: Bool
     let coverKey: String
     let coverVersion: String?
@@ -99,6 +100,7 @@ struct PeachItem: Decodable, Identifiable, Hashable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case id, name, medium, code, studio, creator, duration, width, height, size
+        case mutationRevision = "mutation_revision"
         case performers, tags, rating, feedback, disposal, liked, entities
         case catalogTitle = "catalog_title"
         case originalTitle = "original_title"
@@ -144,6 +146,7 @@ struct PeachItem: Decodable, Identifiable, Hashable, Sendable {
         size = Self.integer64(c, .size)
         performers = Self.strings(c, .performers)
         tags = Self.tags(c, .tags)
+        mutationRevision = Self.integer(c, .mutationRevision)
         hasCover = Self.boolean(c, .hasCover) ?? false
         coverKey = (try? c.decodeIfPresent(String.self, forKey: .coverKey)) ?? ""
         coverFrame = try c.decodeIfPresent(CoverFrame.self, forKey: .coverFrame)
@@ -294,6 +297,7 @@ struct PeachItem: Decodable, Identifiable, Hashable, Sendable {
         size = item.size
         performers = item.performers
         tags = item.tags
+        mutationRevision = item.mutationRevision
         hasCover = item.hasCover
         coverKey = item.coverKey
         coverVersion = item.coverVersion

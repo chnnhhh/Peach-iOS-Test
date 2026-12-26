@@ -142,6 +142,7 @@ struct EntityDetailView: View {
     @State private var loading = true
     @State private var favorite = false
     @State private var favoriteBusy = false
+    @State private var tagVersion = 0
     @State private var filteredCount = 0
 
     init(api: PeachAPI, kind: String, name: String, selectedTag: String? = nil) {
@@ -204,7 +205,14 @@ struct EntityDetailView: View {
         .toolbarColorScheme(.dark, for: .navigationBar)
         .duoRightBackButton()
         .task(id: selectedTag) {
-            if loading || error != nil { await load() }
+            if loading || error != nil {
+                tagVersion = api.tagVersion
+                await load()
+            } else if tagVersion != api.tagVersion {
+                filteredCount -= api.reconcileTags(&items, since: &tagVersion, filter: route.filter.tag)
+                if items.isEmpty && filteredCount > 0 { await load() }
+                else if let fresh = try? await api.entity(kind: kind, name: name) { entity = fresh }
+            }
         }
     }
 

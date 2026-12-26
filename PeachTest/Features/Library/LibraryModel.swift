@@ -21,6 +21,16 @@ final class LibraryModel: ObservableObject {
     private static let sortKey = "peach.library.sort"
     private static let ascendingKey = "peach.library.ascending"
     private var api: PeachAPI?
+    private var tagVersion = 0
+    func reconcileTags() async {
+        guard let api, tagVersion != api.tagVersion else { return }
+        generation += 1
+        total -= api.reconcileTags(&items, since: &tagVersion, filter: filter.tag)
+        if items.isEmpty && hasMore || state == .loading { await reload(); return }
+        let current = generation
+        if let fresh = try? await api.facets(filter), current == generation { facets = fresh }
+    }
+
     private var generation = 0
     private let pageSize = 60
 

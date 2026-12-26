@@ -103,7 +103,7 @@ struct VideoWallView: View {
         .task { await loadMore() }
         .sheet(item: $detail) { item in
             NavigationStack {
-                ItemDetailView(item: item, api: api)
+                ItemDetailView(item: item, api: api, activeTag: filter.tag)
                     .navigationDestination(for: EntityRoute.self) { EntityDetailView(api: api, kind: $0.kind, name: $0.name, selectedTag: $0.tag) }
                     .navigationDestination(for: PeachItem.self) { ItemDetailView(item: $0, api: api) }
             }.preferredColorScheme(.dark)
