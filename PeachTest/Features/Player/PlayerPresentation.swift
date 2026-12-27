@@ -19,6 +19,7 @@ final class PlayerPresentation: NSObject, ObservableObject, Identifiable, AVPict
     let api: PeachAPI
     let item: PeachItem
     let controller: PlaybackController
+    var playbackQueue: PlaybackQueue?
     let allowsScreenScrubbing: Bool
     let surface = PlayerLayerView()
     @Published private(set) var pipPossible = false
@@ -35,6 +36,16 @@ final class PlayerPresentation: NSObject, ObservableObject, Identifiable, AVPict
     private var restoreCompletion: ((Bool) -> Void)?
     private var visible = false
     private var restoring = false
+
+    static func regular(item: PeachItem, api: PeachAPI, queue: PlaybackQueue) -> PlayerPresentation {
+        let controller = PlaybackController(api: api, item: item, usesDirectAVRateControl: true) { url, decoder in
+            VLCOriginalPlayer(url: url, decoder: decoder, confirmsSeekFrames: true,
+                              useAVFormat: item.prefersAVFormatDemux)
+        }
+        let session = PlayerPresentation(api: api, item: item, controller: controller)
+        session.playbackQueue = queue
+        return session
+    }
 
     init(api: PeachAPI, item: PeachItem, controller: PlaybackController? = nil, allowsScreenScrubbing: Bool = true) {
         self.api = api; self.item = item

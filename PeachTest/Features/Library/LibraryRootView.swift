@@ -93,7 +93,9 @@ struct LibraryRootView: View {
                 }
             }
             .navigationDestination(for: PeachItem.self) { item in
-                ItemDetailView(item: item, api: api, activeTag: tab == .library ? model.filter.tag : nil)
+                ItemDetailView(item: item, api: api, activeTag: tab == .library ? model.filter.tag : nil,
+                               source: tab == .library ? model.items : [],
+                               continuation: tab == .library && model.hasMore ? model.filter : nil)
             }
             .fullScreenCover(isPresented: $showImmersive, onDismiss: { Task { await model.reconcileTags() } }) {
                 ImmersiveView(api: api, filter: model.filter, startID: nil)

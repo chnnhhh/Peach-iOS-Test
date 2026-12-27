@@ -8,15 +8,20 @@ struct ItemDetailView: View {
     @State private var editing: PeachItem?
     @EnvironmentObject private var preferences: Preferences
     @StateObject private var model: ItemDetailModel
-    @State private var playerPresented = false
+    let source: [PeachItem]
+    let continuation: LibraryFilter?
+    @State private var playback: PlayerPresentation?
     @State private var toast: String?
     @State private var undoAction: SingleUseAction?
     @State private var toastID = UUID()
     @State private var busy = false
 
-    init(item: PeachItem, api: PeachAPI, tagScope: EntityRoute? = nil, activeTag: String? = nil) {
+    init(item: PeachItem, api: PeachAPI, tagScope: EntityRoute? = nil, activeTag: String? = nil,
+         source: [PeachItem] = [], continuation: LibraryFilter? = nil) {
         self.item = item
         self.api = api
+        self.source = source
+        self.continuation = continuation
         self.tagScope = tagScope
         self.activeTag = activeTag ?? tagScope?.filter.tag
         _model = StateObject(wrappedValue: ItemDetailModel(api: api, item: item))
@@ -61,8 +66,8 @@ struct ItemDetailView: View {
             .presentationDragIndicator(.visible)
             .preferredColorScheme(.dark)
         }
-        .fullScreenCover(isPresented: $playerPresented) {
-            PlayerView(item: current, api: api)
+        .fullScreenCover(item: $playback) { session in
+            PlayerView(session: session)
         }
     }
 
@@ -81,7 +86,8 @@ struct ItemDetailView: View {
                 .allowsHitTesting(false)
 
             Button {
-                playerPresented = true
+                let queue = PlaybackQueue(start: current, source: source, continuation: continuation)
+                playback = .regular(item: current, api: api, queue: queue)
             } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "play.fill")
@@ -165,7 +171,7 @@ struct ItemDetailView: View {
             .disabled(busy)
             .accessibilityIdentifier("detail.climax")
 
-            PreviewFilmstrip(api: api, item: current, playbackPresented: playerPresented)
+            PreviewFilmstrip(api: api, item: current, playbackPresented: playback != nil)
 
             if !current.performers.isEmpty {
                 section("演员") {

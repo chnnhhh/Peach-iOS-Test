@@ -144,6 +144,7 @@ struct EntityDetailView: View {
     @State private var favoriteBusy = false
     @State private var tagVersion = 0
     @State private var filteredCount = 0
+    @State private var continuation: LibraryFilter?
 
     init(api: PeachAPI, kind: String, name: String, selectedTag: String? = nil) {
         self.api = api
@@ -185,7 +186,8 @@ struct EntityDetailView: View {
                         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: columnCount), spacing: 18) {
                             ForEach(items) { item in
                                 NavigationLink {
-                                    ItemDetailView(item: item, api: api, tagScope: route)
+                                    ItemDetailView(item: item, api: api, tagScope: route,
+                                                   source: items, continuation: continuation)
                                 } label: {
                                     PeachCard(item: item, api: api)
                                 }
@@ -323,6 +325,8 @@ struct EntityDetailView: View {
             }
             items = page.items
             filteredCount = page.total ?? page.items.count
+            let more = page.hasMore ?? page.total.map { page.items.count < $0 } ?? (page.items.count == 60)
+            continuation = more ? requestedRoute.filter : nil
         } catch let failure {
             guard !Task.isCancelled, route == requestedRoute else { return }
             error = failure.localizedDescription

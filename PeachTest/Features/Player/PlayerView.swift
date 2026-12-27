@@ -1,21 +1,121 @@
 import AVKit
 import SwiftUI
 
+/// Keep orientation and the source queue alive across per-video sessions.
+/// Each page gets fresh gestures, marks, presentation and decoder state.
 struct PlayerView: View {
+    let preserveOnExit: Bool
+    @StateObject private var orientation = PlaybackOrientation()
+    @State private var session: PlayerPresentation
+    @State private var queue: PlaybackQueue
+    @State private var showsQueue = false
+    @State private var refill: Task<Void, Never>?
+    @State private var pendingAdvance: Int?
+    @State private var refillFailed = false
+
+    init(session: PlayerPresentation, preserveOnExit: Bool = false) {
+        self.preserveOnExit = preserveOnExit
+        _session = State(initialValue: session)
+        _queue = State(initialValue: session.playbackQueue ?? PlaybackQueue(start: session.item))
+    }
+
+    private var index: Int { queue.items.firstIndex { $0.id == session.item.id } ?? 0 }
+
+    private var actions: PlayerQueueActions? {
+        guard !preserveOnExit, queue.items.count > 1 || queue.continuation != nil else { return nil }
+        return PlayerQueueActions(index: index, count: queue.items.count, hasMore: queue.continuation != nil,
+                                  advance: advance, show: { showsQueue = true })
+    }
+
+    var body: some View {
+        PlayerPage(session: session, model: session.controller, orientation: orientation,
+                   preserveOnExit: preserveOnExit, queue: actions, showsQueue: showsQueue)
+            .id(session.id)
+            .allowsHitTesting(!showsQueue)
+            .overlay {
+                if showsQueue {
+                    PlayerQueuePanel(items: queue.items, currentID: session.item.id,
+                                     hasMore: queue.continuation != nil, loading: refill != nil,
+                                     failed: refillFailed, loadMore: loadMore, select: select,
+                                     close: { showsQueue = false })
+                }
+            }
+            .onChange(of: session.id, initial: true) { _, _ in
+                if index >= queue.items.count - 3 { loadMore() }
+            }
+            .onDisappear {
+                refill?.cancel()
+                orientation.restore()
+            }
+    }
+
+    private func select(_ item: PeachItem) {
+        showsQueue = false
+        pendingAdvance = nil
+        guard item.id != session.item.id, !session.controller.isPiPActive else { return }
+        let muted = session.controller.isMuted
+        session.close()
+        let next = PlayerPresentation.regular(item: item, api: session.api, queue: queue)
+        next.controller.setMuted(muted)
+        session = next
+    }
+
+    private func advance(_ delta: Int) {
+        let target = index + delta
+        if queue.items.indices.contains(target) {
+            select(queue.items[target])
+        } else if delta > 0, queue.continuation != nil {
+            pendingAdvance = session.item.id
+            loadMore()
+        }
+    }
+
+    private func loadMore() {
+        guard refill == nil, queue.continuation != nil else { return }
+        refillFailed = false
+        refill = Task {
+            defer { refill = nil }
+            let count = queue.items.count
+            do {
+                while queue.items.count == count, let filter = queue.continuation {
+                    let page = try await session.api.items(filter, offset: queue.offset, limit: 60)
+                    try Task.checkCancellation()
+                    queue.append(page, limit: 60)
+                }
+                session.playbackQueue = queue
+                if pendingAdvance == session.item.id, index + 1 < queue.items.count {
+                    select(queue.items[index + 1])
+                }
+                pendingAdvance = nil
+            } catch {
+                guard !Task.isCancelled else { return }
+                refillFailed = true
+                if pendingAdvance == session.item.id {
+                    pendingAdvance = nil
+                    session.message = "队列加载失败，请再试一次"
+                }
+            }
+        }
+    }
+}
+
+private struct PlayerPage: View {
     private enum PlaybackFeedback: Equatable {
         case toggle
         case seek(seconds: Int, forward: Bool)
     }
 
-    let item: PeachItem
-    let api: PeachAPI
+    @ObservedObject var session: PlayerPresentation
+    @ObservedObject var model: PlaybackController
+    @ObservedObject var orientation: PlaybackOrientation
     let preserveOnExit: Bool
+    let queue: PlayerQueueActions?
+    let showsQueue: Bool
+    private var item: PeachItem { session.item }
+    private var api: PeachAPI { session.api }
     @Environment(\.dismiss) private var dismiss
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @EnvironmentObject private var preferences: Preferences
-    @StateObject private var session: PlayerPresentation
-    @StateObject private var model: PlaybackController
-    @StateObject private var orientation = PlaybackOrientation()
     @State private var toast: String?
     @State private var undoAction: SingleUseAction?
     @State private var toastID = UUID()
@@ -33,21 +133,6 @@ struct PlayerView: View {
     @State private var screenScrubOrigin: Double?
     @State private var dismissOffset: CGFloat = 0
     @State private var marks: [ClimaxMark] = []
-
-    init(item: PeachItem, api: PeachAPI) {
-        let controller = PlaybackController(api: api, item: item, usesDirectAVRateControl: true, makeLocalPlayer: { url, decoder in
-            VLCOriginalPlayer(url: url, decoder: decoder, confirmsSeekFrames: true,
-                              useAVFormat: item.prefersAVFormatDemux)
-        })
-        self.init(session: PlayerPresentation(api: api, item: item, controller: controller))
-    }
-
-    init(session: PlayerPresentation, preserveOnExit: Bool = false) {
-        self.preserveOnExit = preserveOnExit
-        self.item = session.item; self.api = session.api
-        _session = StateObject(wrappedValue: session)
-        _model = StateObject(wrappedValue: session.controller)
-    }
 
     private var fullscreen: Bool { verticalSizeClass == .compact && !preserveOnExit }
 
@@ -83,7 +168,7 @@ struct PlayerView: View {
                 playbackFeedback
             }
             PlayerControls(session: session, model: model, orientation: orientation, visibility: $controls,
-                           fullscreen: fullscreen, preserveOnExit: preserveOnExit,
+                           fullscreen: fullscreen, preserveOnExit: preserveOnExit, queue: queue,
                            keepVisibleDuringWallScrub: screenScrubOrigin != nil,
                            marks: marks, feedbackBusy: feedbackBusy, onClose: closePlayer,
                            onRecord: {
@@ -93,6 +178,7 @@ struct PlayerView: View {
                                model.endBoost()
                                orientation.toggle { showToast("屏幕切换失败：\($0)") }
                            }, onPiP: { session.startPiP() })
+                .opacity(showsQueue ? 0 : 1)
                 .offset(y: dismissOffset)
         }
         .overlay(alignment: .bottom) {
@@ -122,7 +208,6 @@ struct PlayerView: View {
         .onDisappear {
             resetTapSequence()
             feedbackTask?.cancel()
-            orientation.restore()
             session.disappear(keepPlayback: preserveOnExit)
         }
         .onChange(of: session.message) { _, message in if let message { showToast(message) } }
@@ -130,6 +215,9 @@ struct PlayerView: View {
             if scrubbing { resetTapSequence() }
         }
         .onChange(of: fullscreen) { _, _ in controls.show() }
+        .onChange(of: showsQueue) { _, open in
+            if !open { controls.show() }
+        }
         .onChange(of: model.isPlaying) { _, playing in
             guard preserveOnExit, playing else { return }
             withAnimation(.easeInOut(duration: 0.2)) { controls.visible = false }

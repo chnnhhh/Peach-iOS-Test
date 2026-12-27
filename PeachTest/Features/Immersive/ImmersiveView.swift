@@ -9,6 +9,8 @@ struct ImmersiveView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var items: [PeachItem] = []
     @State private var currentID: Int?
+    @State private var showsQueue = false
+    @State private var muted = false
     @State private var loading = true
     @State private var error: String?
     @State private var loadMoreError: String?
@@ -67,15 +69,15 @@ struct ImmersiveView: View {
                 }
             }
             if !fullscreen {
-                closeButton
-            } else if detailItem == nil, let session = activePresentation, session.item.id == currentID {
+                if !showsQueue { closeButton }
+            } else if !showsQueue, detailItem == nil, let session = activePresentation, session.item.id == currentID {
                 PlayerControls(session: session, model: session.controller, orientation: orientation, visibility: $controls,
-                               fullscreen: true, pausesFullscreenPlaybackWhileDragging: true,
+                               fullscreen: true, queue: queueActions, pausesFullscreenPlaybackWhileDragging: true,
                                marks: ClimaxMarks.local.list(origin: api.baseURL, item: session.item),
                                feedbackBusy: fullscreenFeedbackBusy, onClose: { dismiss() },
                                onRecord: { recordFullscreenClimax(session) },
                                onRotate: { rotate { showToast("屏幕切换失败：\($0)") } },
-                               onPiP: { session.message = nil; session.startPiP() })
+                               onPiP: { startPiP(session) })
                     .onChange(of: session.message) { _, message in if let message { showToast(message) } }
             }
             if let toast {
@@ -87,7 +89,7 @@ struct ImmersiveView: View {
                 VStack {
                     Spacer()
                     Button {
-                        requestRefill()
+                        requestRefill(force: true)
                     } label: {
                         Label("继续加载失败，点此重试", systemImage: "arrow.clockwise")
                             .font(.caption).padding(12).background(.black.opacity(0.8), in: Capsule())
@@ -97,18 +99,35 @@ struct ImmersiveView: View {
                 }
             }
         }
+        .allowsHitTesting(!showsQueue)
+        .overlay {
+            if showsQueue, let currentID {
+                PlayerQueuePanel(items: items, currentID: currentID, hasMore: canRefill,
+                                 loading: pagination.loading, failed: loadMoreError != nil,
+                                 loadMore: { requestRefill(force: true) },
+                                 select: { item in
+                                     pendingAdvanceFrom = nil
+                                     self.currentID = item.id
+                                     showsQueue = false
+                                 }, close: { showsQueue = false; controls.show() })
+            }
+        }
         .background(PlaybackWindowAnchor(orientation: orientation).allowsHitTesting(false))
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
         .task { await load() }
-        .onChange(of: currentID) { _, _ in controls.show(); requestRefill() }
+        .onChange(of: currentID) { _, _ in
+            pendingAdvanceFrom = nil
+            controls.show()
+            requestRefill()
+        }
         .onChange(of: fullscreen) { _, _ in controls.show() }
         .onChange(of: detailItem?.id) { _, _ in controls.show() }
         .onDisappear { refillTask?.cancel(); orientation.restore(); activePresentation = nil }
         .environmentObject(orientation)
         .sheet(item: $detailItem) { item in
             NavigationStack {
-                ItemDetailView(item: item, api: api, activeTag: filter.tag)
+                ItemDetailView(item: item, api: api, activeTag: filter.tag, source: items)
                     .navigationDestination(for: EntityRoute.self) { route in
                         EntityDetailView(api: api, kind: route.kind, name: route.name, selectedTag: route.tag)
                     }
@@ -127,7 +146,7 @@ struct ImmersiveView: View {
                         ForEach(items) { item in
                             ImmersivePage(api: api, item: item,
                                           isActive: currentID == item.id && detailItem == nil,
-                                          controls: $controls, fullscreen: fullscreen, insets: insets,
+                                          controls: $controls, muted: $muted, fullscreen: fullscreen, insets: insets,
                                           onEnded: { if currentID == item.id { advance(1) } },
                                           onOpenDetail: { detailItem = item },
                                           onFeedback: { kind, count, mark in feedback(kind, item: item, count: count, mark: mark) },
@@ -155,14 +174,15 @@ struct ImmersiveView: View {
                 .onPreferenceChange(ImmersiveSeekBarHeight.self) { seekBarHeight = $0 }
             }
             .overlay(alignment: .bottomTrailing) {
-                if !fullscreen, detailItem == nil, let session = activePresentation,
+                if !fullscreen, !showsQueue, detailItem == nil, let session = activePresentation,
                    session.item.id == currentID {
                     HStack(spacing: 0) {
-                        PlayerTransport(model: session.controller)
+                        PlayerTransport(model: session.controller, queue: queueActions)
                             .padding(.horizontal, 5)
                             .playerGlass(Capsule())
                         Spacer(minLength: 0)
                         ImmersiveModeControls(session: session, landscape: orientation.landscape,
+                                              onPiP: { startPiP(session) },
                                               onRotate: { onError in rotate(onError: onError) })
                     }
                     .padding(.leading, insets.leading + 16)
@@ -183,6 +203,12 @@ struct ImmersiveView: View {
         }
     }
 
+    private func startPiP(_ session: PlayerPresentation) {
+        session.playbackQueue = PlaybackQueue(start: session.item, source: items)
+        session.message = nil
+        session.startPiP()
+    }
+
     private func recordFullscreenClimax(_ session: PlayerPresentation) {
         guard !fullscreenFeedbackBusy else { return }
         let position = session.controller.climaxPosition
@@ -201,28 +227,34 @@ struct ImmersiveView: View {
     private var closeButton: some View {
         ZStack(alignment: .topLeading) {
             if !items.isEmpty {
-                Text("\(indexLabel) / \(items.count)")
-                    .font(.caption2.monospacedDigit().weight(.medium))
-                    .foregroundStyle(.white.opacity(0.85))
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 7)
-                    .duoGlass(Capsule())
-                    .padding(.leading, 18)
-                    .padding(.top, 14)
-                    .allowsHitTesting(false)
+                VStack(alignment: .leading, spacing: 5) {
+                    PlayerQueueButton(queue: queueActions)
+                    if let session = activePresentation, session.item.id == currentID {
+                        PlayerStatus(model: session.controller)
+                        PlayerSpecs(model: session.controller).shadow(color: .black, radius: 3)
+                    }
+                }
+                .padding(.leading, 18)
+                .padding(.top, 10)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .duoRightBackButton(icon: "xmark", label: "关闭", alwaysUseRight: true) { dismiss() }
     }
 
-    private var indexLabel: Int { (items.firstIndex { $0.id == currentID } ?? 0) + 1 }
+    private var canRefill: Bool { queue == nil && !pagination.exhausted }
+
+    private var queueActions: PlayerQueueActions {
+        PlayerQueueActions(index: items.firstIndex { $0.id == currentID } ?? 0,
+                           count: items.count, hasMore: canRefill,
+                           advance: advance, show: { showsQueue = true })
+    }
 
     private func advance(_ delta: Int) {
         guard let currentID, let index = items.firstIndex(where: { $0.id == currentID }) else { return }
         let next = min(max(0, index + delta), items.count - 1)
         if next == index {
-            if delta > 0, queue == nil, !pagination.exhausted {
+            if delta > 0, canRefill {
                 pendingAdvanceFrom = currentID
                 requestRefill()
             }
@@ -240,11 +272,12 @@ struct ImmersiveView: View {
         do {
             let page = try await api.items(sample, offset: pagination.offset, limit: 60)
             try Task.checkCancellation()
-            let total = page.total ?? (pagination.offset + page.items.count + (page.items.count == 60 ? 1 : 0))
+            let end = pagination.offset + page.items.count
+            let total = page.hasMore.map { $0 ? end + 1 : end } ?? page.total ?? (end + (page.items.count == 60 ? 1 : 0))
             pagination.finish(received: page.items.count, total: total)
-            let known = Set(items.map(\.id))
+            var known = Set(items.map(\.id))
             items.append(contentsOf: page.items.filter {
-                Self.playable($0) && !known.contains($0.id)
+                $0.canPreviewVideo && known.insert($0.id).inserted
             })
         } catch {
             pagination.fail()
@@ -252,23 +285,19 @@ struct ImmersiveView: View {
         }
     }
 
-    private static func playable(_ item: PeachItem) -> Bool {
-        (item.medium ?? "video") == "video" && item.location != "online"
-            && (item.duration ?? 0) > 0 && (item.cost ?? "free") != "metered"
-    }
-
-    private func requestRefill() {
+    private func requestRefill(force: Bool = false) {
         guard !pagination.loading else { return }
-        refillTask = Task { await refillIfNeeded() }
+        refillTask = Task { await refillIfNeeded(force: force) }
     }
 
-    private func refillIfNeeded() async {
+    private func refillIfNeeded(force: Bool) async {
         guard !loading, queue == nil, !pagination.loading,
               let currentID, let index = items.firstIndex(where: { $0.id == currentID }),
-              index >= items.count - 3 else { return }
+              force || index >= items.count - 3 else { return }
         loadMoreError = nil
         do {
-            while index >= items.count - 3, !pagination.exhausted {
+            let previousCount = items.count
+            while (index >= items.count - 3 || items.count == previousCount), !pagination.exhausted {
                 try await appendPage()
             }
             if pendingAdvanceFrom == self.currentID, let nextIndex = items.firstIndex(where: { $0.id == pendingAdvanceFrom }),
@@ -301,7 +330,7 @@ struct ImmersiveView: View {
             repeat { try await appendPage() } while items.isEmpty && !pagination.exhausted
             if let startID, !items.contains(where: { $0.id == startID }) {
                 let start = try await api.item(id: startID)
-                if Self.playable(start) { items.insert(start, at: 0) }
+                if start.canPreviewVideo { items.insert(start, at: 0) }
             }
             guard !items.isEmpty else { error = "当前筛选下没有可直接播放的内容"; return }
             currentID = items.contains(where: { $0.id == startID }) ? startID : items.first?.id
@@ -368,15 +397,13 @@ private struct ImmersiveSeekBarHeight: PreferenceKey {
 private struct ImmersiveModeControls: View {
     @ObservedObject var session: PlayerPresentation
     let landscape: Bool
+    let onPiP: () -> Void
     let onRotate: (@escaping (String) -> Void) -> Void
     @State private var modeError: String?
 
     var body: some View {
         HStack(spacing: 12) {
-            modeButton("pip.enter", "小窗") {
-                session.message = nil
-                session.startPiP()
-            }
+            modeButton("pip.enter", "小窗", action: onPiP)
             modeButton(landscape ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
                        landscape ? "返回竖屏" : "横屏全屏") {
                 session.controller.endBoost()
@@ -409,6 +436,7 @@ private struct ImmersivePage: View {
     let item: PeachItem
     let isActive: Bool
     @Binding var controls: PlayerControlsVisibility
+    @Binding var muted: Bool
     let fullscreen: Bool
     let insets: EdgeInsets
     let onEnded: () -> Void
@@ -431,7 +459,7 @@ private struct ImmersivePage: View {
     @State private var feedbackID = UUID()
 
     init(api: PeachAPI, item: PeachItem, isActive: Bool,
-         controls: Binding<PlayerControlsVisibility>, fullscreen: Bool, insets: EdgeInsets,
+         controls: Binding<PlayerControlsVisibility>, muted: Binding<Bool>, fullscreen: Bool, insets: EdgeInsets,
          onEnded: @escaping () -> Void, onOpenDetail: @escaping () -> Void,
          onFeedback: @escaping (String, Int, ClimaxMark?) -> Void, onAdvance: @escaping (Int) -> Void,
          onPresent: @escaping (PlayerPresentation) -> Void) {
@@ -439,6 +467,7 @@ private struct ImmersivePage: View {
         self.insets = insets
         self.onPresent = onPresent
         _controls = controls
+        _muted = muted
         self.fullscreen = fullscreen
         self.onEnded = onEnded; self.onOpenDetail = onOpenDetail
         self.onFeedback = onFeedback; self.onAdvance = onAdvance
@@ -594,13 +623,20 @@ private struct ImmersivePage: View {
         .task(id: playbackActive) {
             level = nil
             guard playbackActive else { return }
+            controller.setMuted(muted)
             presentation.appear()
             presentation.onPiPStarted = { dismiss() }
             onPresent(presentation)
             controller.onEnded = onEnded
             await controller.activate()
         }
-        .onChange(of: playbackActive) { _, active in controller.setActive(active) }
+        .onChange(of: playbackActive) { _, active in
+            if active { controller.setMuted(muted) }
+            controller.setActive(active)
+        }
+        .onChange(of: controller.isMuted) { _, value in
+            if playbackActive { muted = value }
+        }
         .onChange(of: item.oCount, initial: true) { _, count in
             localCount = count
             marks = ClimaxMarks.local.list(origin: api.baseURL, item: item)

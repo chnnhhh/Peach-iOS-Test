@@ -131,6 +131,11 @@ final class VLCOriginalPlayer: LocalOriginalPlayer {
 
     var isSeekable: Bool { player?.isSeekable == true }
 
+    var inputBytes: UInt64? {
+        guard let bytes = player?.media?.statistics.readBytes, bytes > 0 else { return nil }
+        return bytes
+    }
+
     var pictureInPictureLayer: AVSampleBufferDisplayLayer? {
         // VLCKit's Apple renderer puts the decoded frames into this layer.
         func findLayer(in view: UIView) -> AVSampleBufferDisplayLayer? {

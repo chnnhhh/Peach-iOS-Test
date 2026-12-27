@@ -284,6 +284,44 @@ final class OriginalPlaybackTests: XCTestCase {
         XCTAssertEqual(PlayerMemory.shared.position(for: 42006), 8)
     }
 
+    func testSwitchingOriginalsSavesEachPositionAndResetsReadRate() async throws {
+        let fixture = try OriginalPlaybackFixture()
+        defer { fixture.stop() }
+        let first = RecordingLocalPlayer()
+        let second = RecordingLocalPlayer()
+        let a = try fixture.controller(id: 42101, name: "first.mkv", makeLocalPlayer: { _, _ in first })
+        let b = try fixture.controller(id: 42102, name: "second.mkv", makeLocalPlayer: { _, _ in second })
+        defer {
+            a.stop()
+            b.stop()
+            PlayerMemory.shared.clear(42101)
+            PlayerMemory.shared.clear(42102)
+        }
+        first.inputBytes = 100
+        await a.activate()
+        first.showFrame(at: 8)
+        XCTAssertNil(a.readRate.bytesPerSecond)
+        first.inputBytes = 2_000_100
+        try await waitFor("read rate") { (a.readRate.bytesPerSecond ?? 0) > 0 }
+        a.stop()
+        XCTAssertTrue(first.stopped)
+        XCTAssertNil(a.readRate.bytesPerSecond)
+        await b.activate()
+        XCTAssertNil(second.seekTarget)
+        XCTAssertNil(b.readRate.bytesPerSecond)
+        second.showFrame(at: 12)
+        b.stop()
+        XCTAssertEqual(PlayerMemory.shared.position(for: 42101), 8)
+        XCTAssertEqual(PlayerMemory.shared.position(for: 42102), 12)
+
+        let resumed = RecordingLocalPlayer()
+        let restored = PlaybackController(api: PeachAPI(baseURL: fixture.baseURL), item: a.item,
+                                          makeLocalPlayer: { _, _ in resumed })
+        defer { restored.stop() }
+        await restored.activate()
+        XCTAssertEqual(resumed.seekTarget, 8)
+    }
+
     func testMKVUsesSignedOriginalWithoutAVProbeOrStreamPlan() async throws {
         let fixture = try OriginalPlaybackFixture()
         defer { fixture.stop() }
@@ -530,6 +568,7 @@ struct OriginalPlaybackFixture {
 
 @MainActor
 private final class RecordingLocalPlayer: LocalOriginalPlayer {
+    var inputBytes: UInt64?
     var onEvent: ((LocalPlaybackEvent) -> Void)?
     var reportingPosition: Double?
     var playing = false

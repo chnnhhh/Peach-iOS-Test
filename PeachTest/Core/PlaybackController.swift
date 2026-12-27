@@ -64,7 +64,14 @@ final class PlaybackController: ObservableObject {
     @Published private(set) var currentTime = 0.0
     @Published private(set) var duration = 0.0
     @Published private(set) var buffered = 0.0
-    @Published private(set) var formatNote: String?
+    private(set) var localDecoder: LocalOriginalDecoder = .automatic
+    var formatNote: String? {
+        if localPlayer != nil {
+            return localDecoder == .software ? "原文件直放 · VLC 软件解码" : "原文件直放 · VLC"
+        }
+        return player == nil ? nil : "原文件直放"
+    }
+    private(set) var readRate = PlaybackReadRate()
     @Published private(set) var isMuted = false
     private(set) var scrubOrigin = 0.0
     @Published private(set) var isScrubbing = false
@@ -223,7 +230,7 @@ final class PlaybackController: ObservableObject {
                         asset = preview.asset
                     }
                     guard canInstallStream(for: requestedSession) else { return }
-                    install(asset, note: "原文件直放", originalURL: source)
+                    install(asset, originalURL: source)
                     return
                 }
                 guard canInstallStream(for: requestedSession) else { return }
@@ -251,13 +258,12 @@ final class PlaybackController: ObservableObject {
         return false
     }
 
-    private func install(_ asset: AVURLAsset, note: String, originalURL: URL? = nil) {
+    private func install(_ asset: AVURLAsset, originalURL: URL? = nil) {
         let playerItem = AVPlayerItem(asset: asset)
         if previewOnly { playerItem.preferredForwardBufferDuration = 2 }
         let player = AVPlayer(playerItem: playerItem)
         player.automaticallyWaitsToMinimizeStalling = !previewOnly
         player.allowsExternalPlayback = true
-        formatNote = note
         avOriginalURL = originalURL
         didDisplayAVFrame = false
         self.player = player
@@ -265,7 +271,7 @@ final class PlaybackController: ObservableObject {
         player.isMuted = previewOnly ? true : isMuted
         if previewOnly { player.volume = 0 }
         PeachRuntimeLogger.shared.log(
-            "安装 AVPlayer id=\(item.id) note=\(note) previewOnly=\(previewOnly) muted=\(player.isMuted) url=\(originalURL?.absoluteString ?? "cached")",
+            "安装 AVPlayer id=\(item.id) note=原文件直放 previewOnly=\(previewOnly) muted=\(player.isMuted) url=\(originalURL?.absoluteString ?? "cached")",
             level: .info,
             category: "player.avplayer",
             source: "PlaybackController"
@@ -292,7 +298,7 @@ final class PlaybackController: ObservableObject {
             source: "PlaybackController"
         )
         duration = item.duration ?? duration
-        formatNote = decoder == .software ? "原文件直放 · VLC 软件解码" : "原文件直放 · VLC"
+        localDecoder = decoder
         backend.onEvent = { [weak self, weak backend] event in
             guard let self, let backend, self.localPlayer === backend, !self.stopped else { return }
             self.handleLocalEvent(event, source: source, decoder: decoder)
@@ -335,6 +341,7 @@ final class PlaybackController: ObservableObject {
         let active = foreground || isPiPActive
         intent.isActive = active
         if !active {
+            readRate = PlaybackReadRate()
             endBoost()
             stopPreviewHops()
             pauseInstalledPlayer()
@@ -513,6 +520,7 @@ final class PlaybackController: ObservableObject {
 
     func stop() {
         guard !stopped else { return }
+        readRate = PlaybackReadRate()
         PeachRuntimeLogger.shared.log(
             "停止播放器 id=\(item.id) previewOnly=\(previewOnly) pos=\(String(format: "%.2f", currentTime)) backend=\(localPlayer != nil ? "vlc" : (player != nil ? "avplayer" : "none"))",
             level: .info,
@@ -547,17 +555,32 @@ final class PlaybackController: ObservableObject {
 
     private func startTicker() {
         ticker?.cancel()
+        readRate = PlaybackReadRate()
+        if !previewOnly {
+            // Start a fresh baseline for this input, including decoder fallback.
+            readRate.record(bytes: transferredBytes ?? 0, at: ProcessInfo.processInfo.systemUptime)
+        }
         ticker = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1))
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
                 guard let self else { return }
                 self.tick()
             }
         }
     }
 
+    private var transferredBytes: UInt64? {
+        if let localPlayer { return localPlayer.inputBytes }
+        guard let count = player?.currentItem?.accessLog()?.events.last?.numberOfBytesTransferred,
+              count >= 0 else { return nil }
+        return UInt64(count)
+    }
+
     private func tick() {
         guard !previewOnly, !stopped, hasVideoSurface else { return }
+        if foregroundActive, !isPiPActive {
+            readRate.record(bytes: transferredBytes, at: ProcessInfo.processInfo.systemUptime)
+        }
         let playing = intent.mayPlay && (player.map { $0.timeControlStatus == .playing } ?? isPlaying)
         if playing {
             let now = Date()
@@ -609,6 +632,7 @@ final class PlaybackController: ObservableObject {
         case .ended:
             if intent.isActive { finishPlayback() }
         case let .failed(message, canRetryInSoftware):
+            readRate = PlaybackReadRate()
             PeachRuntimeLogger.shared.log(
                 "VLC 上报错误 id=\(item.id) retrySW=\(canRetryInSoftware) msg=\(message)",
                 level: .error,

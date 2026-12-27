@@ -21,6 +21,7 @@ struct PlayerControls: View {
     @Environment(\.scenePhase) private var scenePhase
     let fullscreen: Bool
     var preserveOnExit = false
+    var queue: PlayerQueueActions?
     var keepVisibleDuringWallScrub = false
     var pausesFullscreenPlaybackWhileDragging = false
     let marks: [ClimaxMark]
@@ -65,8 +66,8 @@ struct PlayerControls: View {
     }
 
     private var chrome: some View {
-        VStack {
-            HStack {
+        VStack(spacing: 6) {
+            HStack(spacing: 10) {
                 DuoGlassCircleButton(
                     icon: model.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
                     label: model.isMuted ? "打开声音" : "静音",
@@ -76,16 +77,18 @@ struct PlayerControls: View {
                     interaction()
                     model.setMuted(!model.isMuted)
                 }
-                Spacer()
-                VStack(spacing: 2) {
-                    Text(item.displayNumber.isEmpty ? "Peach" : item.displayNumber)
-                        .font(.caption.weight(.semibold).monospaced())
-                        .foregroundStyle(.white.opacity(0.8))
-                    if let note = model.formatNote {
-                        Text(note).font(.system(size: 9)).foregroundStyle(.white.opacity(0.38))
-                    }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(item.displayNumber.isEmpty ? item.title : item.displayNumber)
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                        .lineLimit(1)
+                    PlayerSpecs(model: model)
+                }.shadow(color: .black, radius: 3)
+                Spacer(minLength: 0)
+                if fullscreen { PlayerStatus(model: model).fixedSize() }
+                if let queue {
+                    PlayerQueueButton(queue: queue)
+                        .disabled(model.isScrubbing)
                 }
-                Spacer()
                 DuoGlassCircleButton(
                     icon: "xmark",
                     label: "关闭播放",
@@ -94,16 +97,28 @@ struct PlayerControls: View {
                     action: onClose
                 )
             }
-            .padding(.horizontal, 18)
+            .padding(.horizontal, 14)
             .padding(.top, 10)
+            .background(alignment: .top) {
+                LinearGradient(colors: [.black.opacity(0.64), .clear], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 116)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+            }
+
+            if !fullscreen {
+                PlayerStatus(model: model)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 20)
+            }
 
             Spacer()
 
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 12) {
-                    transport
+                    transport.fixedSize()
                     timeline.frame(minWidth: 310)
-                    playbackActions
+                    playbackActions.fixedSize()
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 3)
@@ -140,7 +155,7 @@ struct PlayerControls: View {
     }
 
     private var transport: some View {
-        PlayerTransport(model: model, onInteraction: interaction)
+        PlayerTransport(model: model, queue: queue, onInteraction: interaction)
     }
 
     private var playbackActions: some View {
@@ -165,16 +180,28 @@ struct PlayerControls: View {
 
 struct PlayerTransport: View {
     @ObservedObject var model: PlaybackController
+    var queue: PlayerQueueActions?
     var onInteraction: () -> Void = {}
 
     var body: some View {
         HStack(spacing: 0) {
-            playerIcon("gobackward.15", label: "后退 15 秒") { model.skip(by: -15) }
-            playerIcon(model.isPausedByUser ? "play.fill" : "pause.fill",
-                       label: model.isPausedByUser ? "播放" : "暂停") { model.togglePlayback() }
-            playerIcon("goforward.15", label: "前进 15 秒") { model.skip(by: 15) }
+            if let queue {
+                playerIcon("backward.end.fill", label: "上一部") { queue.advance(-1) }
+                    .disabled(!queue.canGoBack).opacity(queue.canGoBack ? 1 : 0.35)
+            }
+            Group {
+                playerIcon("gobackward.15", label: "后退 15 秒") { model.skip(by: -15) }
+                playerIcon(model.isPausedByUser ? "play.fill" : "pause.fill",
+                           label: model.isPausedByUser ? "播放" : "暂停") { model.togglePlayback() }
+                playerIcon("goforward.15", label: "前进 15 秒") { model.skip(by: 15) }
+            }
+            .disabled(model.phase != .ready)
+            if let queue {
+                playerIcon("forward.end.fill", label: "下一部") { queue.advance(1) }
+                    .disabled(!queue.canGoForward).opacity(queue.canGoForward ? 1 : 0.35)
+            }
         }
-        .disabled(model.phase != .ready || model.isScrubbing)
+        .disabled(model.isScrubbing || model.isPiPActive)
     }
 
     private func playerIcon(_ name: String, label: String, action: @escaping () -> Void) -> some View {
@@ -194,7 +221,7 @@ private struct PlayerButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: icon).font(.system(size: 20, weight: .medium))
-                .frame(width: 44, height: 44).foregroundStyle(tint)
+                .frame(idealWidth: 44, maxWidth: 44, minHeight: 44, maxHeight: 44).foregroundStyle(tint)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

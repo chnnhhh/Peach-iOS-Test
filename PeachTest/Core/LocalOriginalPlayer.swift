@@ -14,6 +14,7 @@ enum LocalPlaybackEvent {
 @MainActor
 protocol LocalOriginalPlayer: AnyObject {
     var reportingPosition: Double? { get }
+    var inputBytes: UInt64? { get }
     var onEvent: ((LocalPlaybackEvent) -> Void)? { get set }
 
     func setPlayback(_ shouldPlay: Bool, rate: Float)
