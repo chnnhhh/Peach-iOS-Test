@@ -4,7 +4,7 @@ struct ItemDetailView: View {
     let item: PeachItem
     let api: PeachAPI
     let tagScope: EntityRoute?
-    let activeTag: String?
+    let activeTags: Set<String>
     @State private var editing: PeachItem?
     @EnvironmentObject private var preferences: Preferences
     @StateObject private var model: ItemDetailModel
@@ -16,14 +16,14 @@ struct ItemDetailView: View {
     @State private var toastID = UUID()
     @State private var busy = false
 
-    init(item: PeachItem, api: PeachAPI, tagScope: EntityRoute? = nil, activeTag: String? = nil,
+    init(item: PeachItem, api: PeachAPI, tagScope: EntityRoute? = nil, activeTags: Set<String> = [],
          source: [PeachItem] = [], continuation: LibraryFilter? = nil) {
         self.item = item
         self.api = api
         self.source = source
         self.continuation = continuation
         self.tagScope = tagScope
-        self.activeTag = activeTag ?? tagScope?.filter.tag
+        self.activeTags = tagScope?.filter.advanced.tags ?? activeTags
         _model = StateObject(wrappedValue: ItemDetailModel(api: api, item: item))
     }
 
@@ -223,7 +223,7 @@ struct ItemDetailView: View {
     }
 
     private var tagSection: some View {
-        let pinned = current.tags.filter { $0 == activeTag } + current.tags.filter { $0 != activeTag }
+        let pinned = current.tags.filter { activeTags.contains($0) } + current.tags.filter { !activeTags.contains($0) }
         return VStack(alignment: .leading, spacing: 9) {
             HStack {
                 Text("标签").font(.caption.bold()).foregroundStyle(.secondary)
@@ -237,8 +237,8 @@ struct ItemDetailView: View {
             FlowLayout(spacing: 7) {
                 ForEach(pinned, id: \.self) { value in
                     NavigationLink(value: tagScope?.selectingTag(value) ?? EntityRoute(kind: "tag", name: value)) {
-                        facet(value, icon: value == activeTag ? "line.3.horizontal.decrease" : nil)
-                            .overlay(Capsule().stroke(value == activeTag ? PeachTheme.coral : .clear))
+                        facet(value, icon: activeTags.contains(value) ? "line.3.horizontal.decrease" : nil)
+                            .overlay(Capsule().stroke(activeTags.contains(value) ? PeachTheme.coral : .clear))
                     }
                     .buttonStyle(.plain)
                     .contextMenu {

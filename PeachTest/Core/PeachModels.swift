@@ -331,6 +331,7 @@ struct PeachItem: Decodable, Identifiable, Hashable, Sendable {
 
 struct PeachFacet: Decodable, Identifiable, Hashable, Sendable {
     let key: String
+    let label: String?
     let count: Int
     let entityKind: String?
     let entityID: Int?
@@ -343,6 +344,7 @@ struct PeachFacet: Decodable, Identifiable, Hashable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case key = "k"
+        case label
         case count = "n"
         case entityKind = "entity_kind"
         case entityID = "entity_id"
@@ -357,6 +359,7 @@ struct PeachFacet: Decodable, Identifiable, Hashable, Sendable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         key = try c.decode(String.self, forKey: .key)
+        label = try? c.decodeIfPresent(String.self, forKey: .label)
         count = (try? c.decodeIfPresent(Int.self, forKey: .count)) ?? 0
         entityKind = try c.decodeIfPresent(String.self, forKey: .entityKind)
         entityID = try? c.decodeIfPresent(Int.self, forKey: .entityID)
@@ -370,6 +373,7 @@ struct PeachFacet: Decodable, Identifiable, Hashable, Sendable {
 
     init(key: String, count: Int) {
         self.key = key
+        label = nil
         self.count = count
         entityKind = nil
         entityID = nil
@@ -793,9 +797,16 @@ struct PeachLibraryProcessing: Decodable, Sendable {
 enum CatalogState: String, CaseIterable, Identifiable, Sendable {
     case all = ""
     case fresh
+    case liked
+    case dislike
     case later
     case flagged
     case played
+    case seen
+
+    static func available(on version: PeachVersion?) -> [Self] {
+        allCases.filter { version?.supportsPersonalLists == true || ![.liked, .dislike, .seen].contains($0) }
+    }
 
     var id: String { rawValue }
 
@@ -805,7 +816,10 @@ enum CatalogState: String, CaseIterable, Identifiable, Sendable {
         case .fresh: return "没看过"
         case .later: return "稍后看"
         case .flagged: return "已标记"
-        case .played: return "看过"
+        case .played: return "播放过"
+        case .seen: return "标记看过"
+        case .liked: return "喜欢"
+        case .dislike: return "不合口味"
         }
     }
 }
@@ -853,7 +867,12 @@ struct LibraryFilter: Equatable, Sendable {
     var query = ""
     var performer: String?
     var studio: String?
-    var tag: String?
+    var advanced = CatalogFilters()
+    // Entity routes use a single tag. The library can select several.
+    var tag: String? {
+        get { advanced.tags.count == 1 ? advanced.tags.first : nil }
+        set { advanced.tags = newValue.map { [$0] } ?? [] }
+    }
     var series: String?
     var creator: String?
     var javOnly = true
@@ -878,10 +897,12 @@ struct LibraryFilter: Equatable, Sendable {
         self.seed = seed
     }
 
-    var hasActiveFilter: Bool {
-        !query.isEmpty || performer != nil || studio != nil || tag != nil
-            || series != nil || creator != nil || state != .all
+    var activeFilterCount: Int {
+        advanced.activeCount + [!query.isEmpty, performer != nil, studio != nil, !javOnly,
+                                series != nil, creator != nil, state != .all].filter { $0 }.count
     }
+
+    var hasActiveFilter: Bool { activeFilterCount > 0 }
 
     /// Peach's home grid uses a date-derived seed when no explicit sort is
     /// chosen: the same day keeps one order, the next day changes it.

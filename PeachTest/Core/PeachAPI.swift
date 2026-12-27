@@ -264,10 +264,35 @@ final class PeachAPI: @unchecked Sendable {
         try await get("/api/items", query: itemQuery(filter, offset: offset, limit: limit))
     }
 
-    func facets(_ filter: LibraryFilter) async throws -> PeachFacets {
+    private func facetScope(_ filter: LibraryFilter) -> [URLQueryItem] {
         var query: [URLQueryItem] = [URLQueryItem(name: "jav", value: filter.javOnly ? "1" : "0")]
         if !filter.libraryID.isEmpty { query.append(URLQueryItem(name: "library", value: filter.libraryID)) }
+        return query
+    }
+
+    func facets(_ filter: LibraryFilter) async throws -> PeachFacets {
+        try await get("/api/facets", query: facetScope(filter))
+    }
+
+    func columnOptions(_ column: String, scope: LibraryFilter, search: String, offset: Int) async throws -> PeachIndexResponse {
+        let query = facetScope(scope) + [
+            URLQueryItem(name: "column", value: column),
+            URLQueryItem(name: "column_q", value: search),
+            URLQueryItem(name: "column_offset", value: String(offset)),
+            URLQueryItem(name: "column_limit", value: "100")
+        ]
         return try await get("/api/facets", query: query)
+    }
+
+    func serverVersion() async -> PeachVersion? {
+        struct Snapshot: Decodable {
+            struct Runtime: Decodable { let version: String }
+            let runtime: Runtime
+        }
+        if let snapshot: Snapshot = try? await get("/api/client-updates"),
+           let version = PeachVersion(snapshot.runtime.version) { return version }
+        guard !Task.isCancelled else { return nil }
+        return try? await configuration().serverVersion
     }
 
     func index(kind: String, query: String = "", limit: Int = 180, offset: Int = 0) async throws -> [PeachFacet] {
@@ -370,6 +395,8 @@ final class PeachAPI: @unchecked Sendable {
     // result per asset so an undo before navigating back never removes a row.
     @MainActor private var tagEdits: [Int: (version: Int, tags: [String])] = [:]
     @MainActor private(set) var tagVersion = 0
+    @MainActor private(set) var recordVersion = 0
+    @MainActor private(set) var playVersion = 0
 
     @MainActor
     func reconcileTags(_ items: inout [PeachItem], since version: inout Int, filter: String?) -> Int {
@@ -492,6 +519,7 @@ final class PeachAPI: @unchecked Sendable {
     /// `play_count`; the caller records progress separately through `activity`.
     func markPlayed(id: Int) async throws {
         let _: PeachPlayResponse = try await post("/api/play", body: ["id": id])
+        await MainActor.run { playVersion += 1 }
     }
 
     /// Accumulates real watch seconds and leave position. The web client sends
@@ -513,18 +541,23 @@ final class PeachAPI: @unchecked Sendable {
         var body: [String: Any] = ["id": id, "kind": kind]
         if let value { body["value"] = value }
         // Peach accepts authenticated native writes without a browser Origin.
-        return try await post("/api/feedback", body: body, includeOrigin: kind != "o" && kind != "o-undo")
+        let result: PeachFeedbackResponse = try await post("/api/feedback", body: body, includeOrigin: kind != "o" && kind != "o-undo")
+        await MainActor.run { recordVersion += 1 }
+        return result
     }
 
     @discardableResult
     func toggleWatchLater(id: Int) async throws -> Bool {
         let response: PeachWatchLaterResponse = try await post("/api/watch-later", body: ["id": id])
+        await MainActor.run { recordVersion += 1 }
         return response.watchLater
     }
 
     @discardableResult
     func setLiked(id: Int, liked: Bool, reason: String = "") async throws -> PeachFeedbackResponse {
-        try await post("/api/preference", body: ["id": id, "liked": liked, "reason": reason])
+        let result: PeachFeedbackResponse = try await post("/api/preference", body: ["id": id, "liked": liked, "reason": reason])
+        await MainActor.run { recordVersion += 1 }
+        return result
     }
 
     @discardableResult
@@ -535,7 +568,7 @@ final class PeachAPI: @unchecked Sendable {
         return response.playlist
     }
 
-    private func itemQuery(_ filter: LibraryFilter, offset: Int, limit: Int) -> [URLQueryItem] {
+    func itemQuery(_ filter: LibraryFilter, offset: Int, limit: Int) throws -> [URLQueryItem] {
         var query: [URLQueryItem] = [
             URLQueryItem(name: "limit", value: String(limit)),
             URLQueryItem(name: "offset", value: String(offset)),
@@ -545,7 +578,7 @@ final class PeachAPI: @unchecked Sendable {
         if !filter.libraryID.isEmpty { query.append(URLQueryItem(name: "library", value: filter.libraryID)) }
         if let performer = filter.performer { query.append(URLQueryItem(name: "performer", value: performer)) }
         if let studio = filter.studio { query.append(URLQueryItem(name: "studio", value: studio)) }
-        if let tag = filter.tag { query.append(URLQueryItem(name: "tag", value: tag)) }
+        query += try filter.advanced.queryItems()
         if let series = filter.series { query.append(URLQueryItem(name: "series", value: series)) }
         if let creator = filter.creator { query.append(URLQueryItem(name: "creator", value: creator)) }
         if !filter.state.rawValue.isEmpty { query.append(URLQueryItem(name: "state", value: filter.state.rawValue)) }

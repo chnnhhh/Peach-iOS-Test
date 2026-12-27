@@ -22,6 +22,7 @@ struct LibraryRootView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @StateObject private var model = LibraryModel()
+    @State private var serverVersion: PeachVersion?
     @State private var libraries: [PeachLibrary] = []
     @State private var showFilter = false
     @State private var searchText = ""
@@ -50,7 +51,7 @@ struct LibraryRootView: View {
                         } else if tab == .browse {
                             EntityBrowseView(api: api)
                         } else {
-                            AccountHubView(api: api, session: session, libraryCount: libraries.count)
+                            AccountHubView(api: api, session: session, libraryCount: libraries.count, version: serverVersion)
                         }
                         if rail == nil { bottomBar }
                     }
@@ -68,15 +69,20 @@ struct LibraryRootView: View {
             .background(PeachTheme.background.ignoresSafeArea())
             .navigationBarHidden(true)
             .toolbar(.hidden, for: .navigationBar)
+            .task(id: tab) {
+                if serverVersion == nil, let version = await api.serverVersion(), !Task.isCancelled {
+                    serverVersion = version
+                }
+            }
             .task {
-                if !libraries.isEmpty { await model.reconcileTags(); return }
+                if !libraries.isEmpty { await model.reconcileChanges(); return }
                 model.attach(api)
                 await loadLibraries()
                 history = (try? await api.searchHistory()) ?? []
             }
             .sheet(isPresented: $showFilter) {
-                FilterSheet(model: model)
-                    .presentationDetents([.medium, .large])
+                FilterSheet(api: api, version: serverVersion, model: model)
+                    .presentationDetents([.large])
                     .presentationDragIndicator(.visible)
             }
             .navigationDestination(for: EntityRoute.self) { route in
@@ -86,21 +92,22 @@ struct LibraryRootView: View {
                 switch route {
                 case .stats: StatsView(api: api)
                 case .tasks: TaskCenterView(api: api)
-                case .management: ManagementView(api: api)
+                case .management: ManagementView(api: api, version: serverVersion)
+                case .personalList(let state): PersonalListView(api: api, state: state)
                 case .playlists: PlaylistsView(api: api)
                 case .logs: AppLogsView()
                 case .playbackGestures: PlaybackGesturesView()
                 }
             }
             .navigationDestination(for: PeachItem.self) { item in
-                ItemDetailView(item: item, api: api, activeTag: tab == .library ? model.filter.tag : nil,
+                ItemDetailView(item: item, api: api, activeTags: tab == .library ? model.filter.advanced.tags : [],
                                source: tab == .library ? model.items : [],
                                continuation: tab == .library && model.hasMore ? model.filter : nil)
             }
-            .fullScreenCover(isPresented: $showImmersive, onDismiss: { Task { await model.reconcileTags() } }) {
+            .fullScreenCover(isPresented: $showImmersive, onDismiss: { Task { await model.reconcileChanges() } }) {
                 ImmersiveView(api: api, filter: model.filter, startID: nil)
             }
-            .fullScreenCover(isPresented: $showWall, onDismiss: { Task { await model.reconcileTags() } }) {
+            .fullScreenCover(isPresented: $showWall, onDismiss: { Task { await model.reconcileChanges() } }) {
                 VideoWallView(api: api, filter: model.filter)
             }
         }
@@ -113,6 +120,7 @@ struct LibraryRootView: View {
         .onChange(of: preferences.sfw) { validateActivePreview() }
         .onChange(of: preferences.density) { _, _ in validateActivePreview() }
         .onChange(of: model.filter) { _, _ in stopPreview() }
+        .onChange(of: model.filter.query) { _, value in searchText = value }
         .onChange(of: playbackSessions.retained?.id) { _, _ in validateActivePreview() }
         .onChange(of: scenePhase) { _, _ in validateActivePreview() }
         .onDisappear { stopPreview() }
@@ -174,7 +182,8 @@ struct LibraryRootView: View {
         HStack(spacing: 6) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
-                    ForEach(CatalogState.allCases) { state in
+                    activeFilters
+                    ForEach(CatalogState.available(on: serverVersion)) { state in
                         chip(state.label, selected: model.filter.state == state) {
                             Task { await model.setState(state) }
                         }
@@ -186,7 +195,6 @@ struct LibraryRootView: View {
                             }
                         }
                     }
-                    activeFilters
                     Menu {
                         ForEach(CatalogSort.allCases) { sort in
                             Button {
@@ -229,8 +237,14 @@ struct LibraryRootView: View {
         if let studio = model.filter.studio {
             activeChip("厂牌 · \(studio)") { Task { await model.apply { $0.studio = nil } } }
         }
-        if let tag = model.filter.tag {
-            activeChip("标签 · \(tag)") { Task { await model.apply { $0.tag = nil } } }
+        let advanced = model.filter.advanced
+        if !model.filter.javOnly {
+            activeChip("含非 JAV") { Task { await model.apply { $0.javOnly = true } } }
+        }
+        if advanced.activeCount > 0 {
+            let label = advanced.activeCount == 1 && model.filter.tag != nil
+                ? "标签 · " + (model.filter.tag ?? "") : "高级筛选 · \(advanced.activeCount)"
+            activeChip(label) { Task { await model.apply { $0.advanced = CatalogFilters() } } }
         }
         if let series = model.filter.series {
             activeChip("系列 · \(series)") { Task { await model.apply { $0.series = nil } } }
@@ -473,10 +487,10 @@ struct LibraryRootView: View {
     }
 
     private var subtitle: String {
-        if !model.filter.query.isEmpty { return "搜索 · \(model.filter.query)" }
+        if tab == .library, !model.filter.query.isEmpty { return "搜索 · \(model.filter.query)" }
         if tab == .library, model.total > 0 { return "\(model.total) 部作品" }
         if libraries.count == 1, tab == .library { return libraries[0].name }
-        return "Peach 0.52.0"
+        return serverVersion.map { "Peach " + $0.text } ?? "Peach"
     }
 
     private var sortLabel: String {
@@ -538,6 +552,7 @@ struct LibraryRootView: View {
 
 enum AccountRoute: Hashable {
     case stats
+    case personalList(CatalogState)
     case tasks
     case management
     case playlists

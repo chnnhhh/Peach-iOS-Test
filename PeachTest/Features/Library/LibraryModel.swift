@@ -13,7 +13,6 @@ final class LibraryModel: ObservableObject {
     @Published private(set) var total = 0
     @Published private(set) var hasMore = false
     @Published private(set) var state: LoadState = .idle
-    @Published private(set) var facets: PeachFacets?
     @Published var filter = LibraryFilter()
     @Published var selectedLibraryID: String = ""
 
@@ -22,25 +21,48 @@ final class LibraryModel: ObservableObject {
     private static let ascendingKey = "peach.library.ascending"
     private var api: PeachAPI?
     private var tagVersion = 0
-    func reconcileTags() async {
-        guard let api, tagVersion != api.tagVersion else { return }
+    private var recordVersion = 0
+    private var playVersion = 0
+    private var loadedFilter: LibraryFilter?
+    private var paging = false
+    private let personal: Bool
+
+    func reconcileChanges() async {
+        guard let api else { return }
+        let dependsOnPlays = [.played, .fresh].contains(filter.state)
+            || filter.advanced.ranges[.plays]?.isEmpty == false
+            || [.plays, .played].contains(filter.sort)
+        // A change may add a row, change its ordering, or invalidate its
+        // membership. Requery compound predicates instead of guessing locally.
+        if recordVersion != api.recordVersion || (dependsOnPlays && playVersion != api.playVersion)
+            || (tagVersion != api.tagVersion && (filter.advanced.tags.count > 1
+                || !filter.advanced.excludedTags.isEmpty || !filter.query.isEmpty)) {
+            await reload()
+            return
+        }
+        guard tagVersion != api.tagVersion else { return }
         generation += 1
         total -= api.reconcileTags(&items, since: &tagVersion, filter: filter.tag)
         if items.isEmpty && hasMore || state == .loading { await reload(); return }
-        let current = generation
-        if let fresh = try? await api.facets(filter), current == generation { facets = fresh }
+        paging = false
     }
 
     private var generation = 0
     private let pageSize = 60
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, personalList: CatalogState? = nil) {
         self.defaults = defaults
+        personal = personalList != nil
+        if let personalList {
+            filter = LibraryFilter(javOnly: false, state: personalList, sort: .new)
+            return
+        }
         let sort = CatalogSort(rawValue: defaults.string(forKey: Self.sortKey) ?? "") ?? .seed
         filter = LibraryFilter(sort: sort, ascending: sort.supportsDirection && defaults.bool(forKey: Self.ascendingKey))
     }
 
     private func saveOrder() {
+        guard !personal else { return }
         defaults.set(filter.sort.rawValue, forKey: Self.sortKey)
         defaults.set(filter.sort.supportsDirection && filter.ascending, forKey: Self.ascendingKey)
     }
@@ -54,27 +76,30 @@ final class LibraryModel: ObservableObject {
         await reload()
     }
 
-    func initialLoad(libraryID: String) async {
-        if selectedLibraryID.isEmpty { selectedLibraryID = libraryID }
-        await reload()
-    }
-
     func reload() async {
         guard let api else { return }
         generation += 1
         let current = generation
         filter.libraryID = selectedLibraryID
+        let requested = filter
+        let versions = (api.tagVersion, api.recordVersion, api.playVersion)
+        if loadedFilter != requested {
+            items = []
+            total = 0
+            hasMore = false
+        }
+        paging = false
         state = .loading
         do {
-            async let pageTask = api.items(filter, offset: 0, limit: pageSize)
-            async let facetsTask = api.facets(filter)
-            let page = try await pageTask
-            let facets = try? await facetsTask
+            // Keep the visible page after editing on a later screen.
+            let limit = min(200, max(pageSize, items.count))
+            let page = try await api.items(requested, offset: 0, limit: limit)
             guard current == generation else { return }
             items = page.items
             total = page.total ?? page.items.count
-            hasMore = page.hasMore ?? (items.count < total)
-            self.facets = facets
+            hasMore = !page.items.isEmpty && (page.hasMore ?? (items.count < total))
+            loadedFilter = requested
+            (tagVersion, recordVersion, playVersion) = versions
             state = .loaded
             PeachRuntimeLogger.shared.log(
                 "媒体库加载完成 count=\(items.count) total=\(total) hasMore=\(hasMore)",
@@ -95,16 +120,17 @@ final class LibraryModel: ObservableObject {
     }
 
     func loadMoreIfNeeded(current item: PeachItem) async {
-        guard hasMore, state == .loaded, let api else { return }
+        guard hasMore, !paging, state == .loaded, let api else { return }
         guard let index = items.firstIndex(where: { $0.id == item.id }), index >= items.count - 12 else { return }
         let current = generation
-        filter.libraryID = selectedLibraryID
+        paging = true
+        defer { if current == generation { paging = false } }
         do {
             let page = try await api.items(filter, offset: items.count, limit: pageSize)
             guard current == generation else { return }
             let known = Set(items.map(\.id))
             items.append(contentsOf: page.items.filter { !known.contains($0.id) })
-            hasMore = page.hasMore ?? (items.count < total)
+            hasMore = !page.items.isEmpty && (page.hasMore ?? (items.count < total))
         } catch {
             PeachRuntimeLogger.shared.log(
                 "媒体库分页加载失败: \(error.localizedDescription)",
@@ -154,15 +180,5 @@ final class LibraryModel: ObservableObject {
         patch(&filter)
         filter.libraryID = selectedLibraryID
         await reload()
-    }
-
-    func replace(item: PeachItem) {
-        guard let index = items.firstIndex(where: { $0.id == item.id }) else { return }
-        items[index] = item
-    }
-
-    func apiIndex(kind: String, query: String = "") async throws -> [PeachFacet] {
-        guard let api else { return [] }
-        return try await api.index(kind: kind, query: query)
     }
 }

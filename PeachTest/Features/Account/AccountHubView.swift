@@ -4,6 +4,7 @@ struct AccountHubView: View {
     let api: PeachAPI
     @ObservedObject var session: PeachSession
     let libraryCount: Int
+    let version: PeachVersion?
     @EnvironmentObject private var preferences: Preferences
     @EnvironmentObject private var offlinePreviews: OfflinePreviewScan
     @State private var clearingCache = false
@@ -30,6 +31,14 @@ struct AccountHubView: View {
                 Text("SFW 模式会模糊封面、头像和预览。点击「播放手势」可分别调节左右滑动快进/快退灵敏度。")
             }
             Section("个人记录") {
+                if version?.supportsPersonalLists == true {
+                    NavigationLink(value: AccountRoute.personalList(.liked)) {
+                        Label("我喜欢的", systemImage: "heart.fill")
+                    }
+                    NavigationLink(value: AccountRoute.personalList(.dislike)) {
+                        Label("不合口味", systemImage: "hand.thumbsdown.fill")
+                    }
+                }
                 NavigationLink(value: AccountRoute.stats) {
                     Label("统计与观看历史", systemImage: "chart.bar.xaxis")
                 }
@@ -51,7 +60,7 @@ struct AccountHubView: View {
             Section("连接") {
                 LabeledContent("服务", value: session.address)
                 LabeledContent("馆藏", value: "\(libraryCount) 个")
-                LabeledContent("Peach", value: "0.52.0")
+                LabeledContent("Peach", value: version?.text ?? "未获取")
                 LabeledContent("登录密码", value: session.passwordSaved ? "已保存在此设备" : "下次输入后保存")
                 if let notice = session.credentialNotice { Text(notice).font(.footnote).foregroundStyle(.secondary) }
             }
@@ -233,6 +242,7 @@ struct TaskCenterView: View {
 
 struct ManagementView: View {
     let api: PeachAPI
+    let version: PeachVersion?
     @State private var configuration: PeachConfiguration?
     @State private var processing: PeachLibraryProcessing?
     @State private var follow: PeachFollow?
@@ -243,7 +253,7 @@ struct ManagementView: View {
         List {
             Section("Peach 配置") {
                 if let configuration {
-                    LabeledContent("版本", value: configuration.facts.first(where: { $0.term == "版本" })?.value ?? "—")
+                    LabeledContent("版本", value: version?.text ?? configuration.serverVersion?.text ?? "未获取")
                     LabeledContent("端口", value: "\(configuration.port ?? 0)")
                     LabeledContent("馆藏目录", value: "\(configuration.libraryCount ?? 0) 个")
                     LabeledContent("访问模式", value: configuration.accessMode ?? "—")
