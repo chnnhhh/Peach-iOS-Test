@@ -5,10 +5,11 @@ import Foundation
 struct NavigationRailLayout {
     let width: CGFloat
     let centerY: CGFloat
-    static let buttonHeight: CGFloat = 56
-    static let spacing: CGFloat = 8
+    static let itemCount: Int = 4
+    static let buttonHeight: CGFloat = 52
+    static let spacing: CGFloat = 6
     static let inset: CGFloat = 6
-    static let height = 3 * buttonHeight + 2 * spacing + 2 * inset
+    static let height = CGFloat(itemCount) * buttonHeight + CGFloat(itemCount - 1) * spacing + 2 * inset
 
     init?(size: CGSize, trailing: CGFloat, regular: Bool, obstructions: [CGRect]) {
         guard trailing >= 60 || (regular && size.width >= 600) else { return nil }

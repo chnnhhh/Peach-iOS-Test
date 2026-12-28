@@ -3,6 +3,8 @@ import XCTest
 
 final class NavigationRailLayoutTests: XCTestCase {
     func testClosedUsesStatusStripAndOpenKeepsRail() throws {
+        XCTAssertEqual(NavigationRailLayout.itemCount, 4)
+        XCTAssertEqual(NavigationRailLayout.height, 238)
         let outer = try XCTUnwrap(NavigationRailLayout(
             size: CGSize(width: 385, height: 678), trailing: 81, regular: false,
             obstructions: [CGRect(x: 390, y: 0, width: 64, height: 170)]))

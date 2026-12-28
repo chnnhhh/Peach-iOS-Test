@@ -7,11 +7,16 @@ struct LibraryHighlightsView: View {
     let version: PeachVersion?
     let filter: LibraryFilter
     let seed: PeachItem?
+    let canCycleMix: Bool
     let refresh: Int
     let play: (PlaybackQueue) -> Void
+    let cycleMix: () -> Void
+    let openLibrary: () -> Void
     @State private var recent: [RecentPlayback] = []
     @State private var arrivals: PeachPage?
     @State private var mix: HomeMix?
+    @State private var loadedRecent = false
+    @State private var loadedArrivals = false
 
     private struct Request: Equatable {
         let refresh: Int
@@ -21,7 +26,7 @@ struct LibraryHighlightsView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 20) {
             if !recent.isEmpty {
                 strip("继续观看", note: "全部媒体库") {
                     ForEach(recent) { entry in
@@ -48,19 +53,42 @@ struct LibraryHighlightsView: View {
                 }
             }
             if let mix, seed?.id == mix.start.id { mixCard(mix) }
-            if !recent.isEmpty || arrivals?.items.isEmpty == false || mix != nil {
-                Text("全部馆藏").font(.headline).padding(.horizontal, 20).padding(.bottom, 4)
+            if recent.isEmpty && arrivals?.items.isEmpty != false && mix == nil {
+                if !loadedRecent && !loadedArrivals {
+                    VStack(spacing: 14) {
+                        ProgressView().tint(PeachTheme.coral)
+                        Text("正在加载首页…").font(.subheadline).foregroundStyle(.white.opacity(0.5))
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 280)
+                } else if loadedRecent && loadedArrivals {
+                    ContentUnavailableView {
+                        Label("暂无可继续观看的内容", systemImage: "house")
+                    } description: {
+                        Text("可以从馆藏开始浏览并播放作品。")
+                    } actions: {
+                        Button("浏览全部馆藏", action: openLibrary)
+                            .buttonStyle(.borderedProminent)
+                    }
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, minHeight: 280)
+                }
             }
         }
         .buttonStyle(.plain)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, 4)
+        .padding(.bottom, 16)
         .task(id: Request(refresh: refresh, history: version?.supportsPlayerHistory)) {
             let rows = try? await api.unfinishedItems(useHistory: version?.supportsPlayerHistory == true)
-            if let rows, !Task.isCancelled { recent = rows }
+            guard !Task.isCancelled else { return }
+            if let rows { recent = rows }
+            loadedRecent = true
         }
         .task(id: Request(refresh: refresh, source: filter.arrivalsFilter)) {
             let page = try? await api.firstItems(filter.arrivalsFilter, limit: 12)
-            if let page, !Task.isCancelled { arrivals = page }
+            guard !Task.isCancelled else { return }
+            if let page { arrivals = page }
+            loadedArrivals = true
         }
         .task(id: Request(refresh: refresh, seedID: seed?.id)) {
             guard let seed else { mix = nil; return }
@@ -125,41 +153,62 @@ struct LibraryHighlightsView: View {
     }
 
     private func mixCard(_ mix: HomeMix) -> some View {
-        Button {
-            play(.mix(start: mix.start, entries: mix.entries))
-        } label: {
-            HStack(spacing: 15) {
-                ZStack {
-                    if let first = mix.entries.first {
-                        artwork(first.item).frame(width: 56, height: 68)
+        HStack(spacing: 15) {
+            Button {
+                play(.mix(start: mix.start, entries: mix.entries))
+            } label: {
+                HStack(spacing: 15) {
+                    ZStack {
+                        if let first = mix.entries.first {
+                            artwork(first.item).frame(width: 56, height: 68)
+                                .clipShape(RoundedRectangle(cornerRadius: 8))
+                                .rotationEffect(.degrees(9)).offset(x: 9)
+                        }
+                        artwork(mix.start).frame(width: 56, height: 68)
                             .clipShape(RoundedRectangle(cornerRadius: 8))
-                            .rotationEffect(.degrees(9)).offset(x: 9)
+                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(.white.opacity(0.22)))
+                            .rotationEffect(.degrees(-5)).offset(x: -5)
+                    }.frame(width: 72)
+                    VStack(alignment: .leading, spacing: 5) {
+                        Label("Mix · \(mix.entries.count + 1) 部", systemImage: "shuffle")
+                            .font(.subheadline.bold()).foregroundStyle(PeachTheme.coral)
+                        Text("从「\(title(mix.start))」开始").font(.subheadline.weight(.medium)).lineLimit(1)
+                        let reason = mix.entries.first?.reason ?? ""
+                        Text(reason.isEmpty ? "连播相似作品" : "接下来 · " + reason)
+                            .font(.caption).lineLimit(1).foregroundStyle(.secondary)
                     }
-                    artwork(mix.start).frame(width: 56, height: 68)
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
-                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(.white.opacity(0.22)))
-                        .rotationEffect(.degrees(-5)).offset(x: -5)
-                }.frame(width: 72)
-                VStack(alignment: .leading, spacing: 5) {
-                    Label("Mix · \(mix.entries.count + 1) 部", systemImage: "shuffle")
-                        .font(.subheadline.bold()).foregroundStyle(PeachTheme.coral)
-                    Text("从「\(title(mix.start))」开始").font(.subheadline.weight(.medium)).lineLimit(1)
-                    let reason = mix.entries.first?.reason ?? ""
-                    Text(reason.isEmpty ? "连播相似作品" : "接下来 · " + reason)
-                        .font(.caption).lineLimit(1).foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
                 }
-                Spacer(minLength: 0)
-                Image(systemName: "play.fill").font(.subheadline).foregroundStyle(.black)
-                    .frame(width: 36, height: 36).background(PeachTheme.coral, in: Circle())
+                .contentShape(Rectangle())
             }
-            .padding(14)
-            .background(LinearGradient(colors: [PeachTheme.coral.opacity(0.16), PeachTheme.surface],
-                                       startPoint: .topLeading, endPoint: .bottomTrailing),
-                        in: RoundedRectangle(cornerRadius: 18))
-            .overlay(RoundedRectangle(cornerRadius: 18).stroke(PeachTheme.coral.opacity(0.18)))
+            .accessibilityIdentifier("home.mix")
+            VStack(spacing: 8) {
+                Button {
+                    play(.mix(start: mix.start, entries: mix.entries))
+                } label: {
+                    Image(systemName: "play.fill").font(.subheadline).foregroundStyle(.black)
+                        .frame(width: 36, height: 36).background(PeachTheme.coral, in: Circle())
+                }
+                .accessibilityLabel("播放 Mix")
+                if canCycleMix {
+                    Button(action: cycleMix) {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.7))
+                            .frame(width: 28, height: 28)
+                            .background(.white.opacity(0.1), in: Circle())
+                    }
+                    .accessibilityLabel("换一组 Mix")
+                    .accessibilityIdentifier("home.mix.cycle")
+                }
+            }
         }
+        .padding(14)
+        .background(LinearGradient(colors: [PeachTheme.coral.opacity(0.16), PeachTheme.surface],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing),
+                    in: RoundedRectangle(cornerRadius: 18))
+        .overlay(RoundedRectangle(cornerRadius: 18).stroke(PeachTheme.coral.opacity(0.18)))
         .padding(.horizontal, 20)
-        .accessibilityIdentifier("home.mix")
     }
 }
 

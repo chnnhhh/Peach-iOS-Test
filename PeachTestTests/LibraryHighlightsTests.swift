@@ -103,6 +103,7 @@ final class LibraryHighlightsTests: XCTestCase {
             """.utf8))
         let start = try XCTUnwrap(HomeMix.seed(in: items))
         XCTAssertEqual(start.id, 3)
+        XCTAssertEqual(HomeMix.candidates(in: items).map(\.id), [3, 2])
         XCTAssertNil(HomeMix.seed(in: [items[0], items[3]]))
         let entries = [
             PeachMixEntry(item: items[1], reason: "同系列"), PeachMixEntry(item: items[1], reason: "重复"),

@@ -40,10 +40,23 @@ struct HomeMix: Sendable {
     let start: PeachItem
     let entries: [PeachMixEntry]
 
+    static func candidates(in items: [PeachItem]) -> [PeachItem] {
+        let eligible = items.filter { $0.canPreviewVideo && $0.feedback != "dislike" && ($0.disposal ?? "").isEmpty }
+        var seen = Set<Int>()
+        var ordered: [PeachItem] = []
+        func appendMatching(_ predicate: (PeachItem) -> Bool) {
+            for item in eligible where predicate(item) && seen.insert(item.id).inserted {
+                ordered.append(item)
+            }
+        }
+        appendMatching(\.liked)
+        appendMatching(\.isFlagged)
+        appendMatching { !$0.tags.isEmpty || !$0.performers.isEmpty || $0.studio != nil }
+        appendMatching { _ in true }
+        return ordered
+    }
+
     static func seed(in items: [PeachItem]) -> PeachItem? {
-        let candidates = items.filter { $0.canPreviewVideo && $0.feedback != "dislike" && ($0.disposal ?? "").isEmpty }
-        return candidates.first(where: \.liked) ?? candidates.first(where: \.isFlagged)
-            ?? candidates.first { !$0.tags.isEmpty || !$0.performers.isEmpty || $0.studio != nil }
-            ?? candidates.first
+        candidates(in: items).first
     }
 }

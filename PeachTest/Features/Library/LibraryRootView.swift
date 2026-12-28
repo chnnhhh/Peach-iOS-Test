@@ -1,6 +1,7 @@
 import SwiftUI
 
 enum RootTab: String, CaseIterable, Identifiable {
+    case home = "首页"
     case library = "馆藏"
     case browse = "索引"
     case account = "我的"
@@ -8,6 +9,7 @@ enum RootTab: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var icon: String {
         switch self {
+        case .home: return "house.fill"
         case .library: return "rectangle.stack.fill"
         case .browse: return "square.grid.2x2.fill"
         case .account: return "person.crop.circle.fill"
@@ -26,10 +28,11 @@ struct LibraryRootView: View {
     @State private var checkedVersion = false
     @State private var homePlayback: HomePlayback?
     @State private var refreshHighlights = 0
+    @State private var mixSeedIndex = 0
     @State private var libraries: [PeachLibrary] = []
     @State private var showFilter = false
     @State private var searchText = ""
-    @State private var tab: RootTab = .library
+    @State private var tab: RootTab = .home
     @State private var showImmersive = false
     @State private var showWall = false
     @State private var path = NavigationPath()
@@ -47,13 +50,16 @@ struct LibraryRootView: View {
                 HStack(spacing: 0) {
                     VStack(spacing: 0) {
                         header
-                        if tab == .library {
+                        switch tab {
+                        case .home:
+                            homeContent
+                        case .library:
                             filterBar
                             searchBar
                             content
-                        } else if tab == .browse {
+                        case .browse:
                             EntityBrowseView(api: api)
-                        } else {
+                        case .account:
                             AccountHubView(api: api, session: session, libraryCount: libraries.count, version: serverVersion)
                         }
                         if rail == nil { bottomBar }
@@ -155,7 +161,7 @@ struct LibraryRootView: View {
         HStack(alignment: .center, spacing: 12) {
             PeachMark(size: 34)
             VStack(alignment: .leading, spacing: 1) {
-                Text(tab == .library ? "馆藏" : tab.rawValue)
+                Text(tab.rawValue)
                     .font(.system(size: 28, weight: .bold, design: .rounded))
                     .foregroundStyle(.white)
                 Text(subtitle)
@@ -164,7 +170,20 @@ struct LibraryRootView: View {
                     .lineLimit(1)
             }
             Spacer()
-            if tab == .library {
+            if tab == .home {
+                Button { preferences.sfw.toggle() } label: {
+                    Image(systemName: preferences.sfw ? "eye.slash.fill" : "eye")
+                        .font(.system(size: 17, weight: .medium))
+                        .foregroundStyle(preferences.sfw ? PeachTheme.coral : .white.opacity(0.8))
+                        .frame(width: 38, height: 38)
+                        .background(preferences.sfw ? PeachTheme.coral.opacity(0.14) : PeachTheme.field,
+                                    in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("SFW 模式")
+                .accessibilityValue(preferences.sfw ? "已开启" : "已关闭")
+                .accessibilityIdentifier("home.sfw")
+            } else if tab == .library {
                 Button { showImmersive = true } label: {
                     Image(systemName: "play.rectangle.on.rectangle")
                         .font(.system(size: 18))
@@ -358,17 +377,56 @@ struct LibraryRootView: View {
         return Array(repeating: GridItem(.flexible(), spacing: spacing), count: count)
     }
 
+    private var mixCandidates: [PeachItem] {
+        HomeMix.candidates(in: Array(model.items.prefix(60)))
+    }
+
+    private var currentMixSeed: PeachItem? {
+        let candidates = mixCandidates
+        guard !candidates.isEmpty else { return nil }
+        return candidates[mixSeedIndex % candidates.count]
+    }
+
+    private var homeContent: some View {
+        ScrollView {
+            if checkedVersion {
+                LibraryHighlightsView(
+                    api: api,
+                    version: serverVersion,
+                    filter: model.filter,
+                    seed: currentMixSeed,
+                    canCycleMix: mixCandidates.count > 1,
+                    refresh: refreshHighlights,
+                    play: { queue in
+                        stopPreview()
+                        homePlayback = HomePlayback(queue: queue)
+                    },
+                    cycleMix: {
+                        mixSeedIndex += 1
+                    },
+                    openLibrary: {
+                        withAnimation(.easeInOut(duration: 0.18)) { tab = .library }
+                    }
+                )
+                .id(model.filter.arrivalsFilter.libraryID + (model.filter.javOnly ? "-jav" : "-all"))
+            } else {
+                VStack(spacing: 14) {
+                    ProgressView().tint(PeachTheme.coral)
+                    Text("正在加载首页…").font(.subheadline).foregroundStyle(.white.opacity(0.5))
+                }
+                .frame(maxWidth: .infinity, minHeight: 280)
+            }
+        }
+        .refreshable {
+            refreshHighlights += 1
+            if mixCandidates.count > 1 { mixSeedIndex += 1 }
+            await model.reconcileChanges()
+        }
+    }
+
     private var content: some View {
         GeometryReader { viewport in
         ScrollView {
-            if checkedVersion && model.filter.showsHighlights && (model.state == .loaded || !model.items.isEmpty) {
-                LibraryHighlightsView(api: api, version: serverVersion, filter: model.filter,
-                                      seed: HomeMix.seed(in: Array(model.items.prefix(60))), refresh: refreshHighlights) { queue in
-                    stopPreview()
-                    homePlayback = HomePlayback(queue: queue)
-                }
-                .id(model.filter.arrivalsFilter.libraryID + (model.filter.javOnly ? "-jav" : "-all"))
-            }
             if model.items.isEmpty {
                 emptyState
                     .frame(maxWidth: .infinity, minHeight: 380)
@@ -523,7 +581,7 @@ struct LibraryRootView: View {
 
     private var bottomBar: some View {
         HStack(spacing: 0) { tabButtons(vertical: false) }
-        .padding(.horizontal, 30)
+        .padding(.horizontal, 16)
         .padding(.vertical, 6)
         .background(.ultraThinMaterial, ignoresSafeAreaEdges: [])
         .background(PeachTheme.background.opacity(0.82), ignoresSafeAreaEdges: [])
