@@ -47,20 +47,27 @@ struct LibraryRootView: View {
         NavigationStack(path: $path) {
             GeometryReader { geometry in
                 let rail = navigationRail(in: geometry)
-                HStack(spacing: 0) {
+                let railWidth = rail?.width ?? 0
+                ZStack(alignment: .topTrailing) {
                     VStack(spacing: 0) {
                         header
+                            .padding(.trailing, railWidth)
                         switch tab {
                         case .home:
-                            homeContent
+                            homeContent(trailingRailWidth: railWidth)
                         case .library:
-                            filterBar
-                            searchBar
-                            content
+                            Group {
+                                filterBar
+                                searchBar
+                                content
+                            }
+                            .padding(.trailing, railWidth)
                         case .browse:
                             EntityBrowseView(api: api)
+                                .padding(.trailing, railWidth)
                         case .account:
                             AccountHubView(api: api, session: session, libraryCount: libraries.count, version: serverVersion)
+                                .padding(.trailing, railWidth)
                         }
                         if rail == nil { bottomBar }
                     }
@@ -388,7 +395,7 @@ struct LibraryRootView: View {
         return candidates[mixSeedIndex % candidates.count]
     }
 
-    private var homeContent: some View {
+    private func homeContent(trailingRailWidth: CGFloat) -> some View {
         ScrollView {
             if checkedVersion {
                 LibraryHighlightsView(
@@ -397,6 +404,7 @@ struct LibraryRootView: View {
                     filter: model.filter,
                     seed: currentMixSeed,
                     canCycleMix: mixCandidates.count > 1,
+                    trailingRailWidth: trailingRailWidth,
                     refresh: refreshHighlights,
                     play: { playback in
                         stopPreview()
@@ -418,6 +426,7 @@ struct LibraryRootView: View {
                 .frame(maxWidth: .infinity, minHeight: 280)
             }
         }
+        .ignoresSafeArea(.container, edges: trailingRailWidth > 0 ? .trailing : [])
         .refreshable {
             refreshHighlights += 1
             if mixCandidates.count > 1 { mixSeedIndex += 1 }

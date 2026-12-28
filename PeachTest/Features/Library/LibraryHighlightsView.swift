@@ -8,6 +8,7 @@ struct LibraryHighlightsView: View {
     let filter: LibraryFilter
     let seed: PeachItem?
     let canCycleMix: Bool
+    var trailingRailWidth: CGFloat = 0
     let refresh: Int
     let play: (HomePlayback) -> Void
     let cycleMix: () -> Void
@@ -70,6 +71,7 @@ struct LibraryHighlightsView: View {
                             .buttonStyle(.borderedProminent)
                     }
                     .foregroundStyle(.white)
+                    .padding(.trailing, trailingRailWidth)
                     .frame(maxWidth: .infinity, minHeight: 280)
                 }
             }
@@ -103,12 +105,15 @@ struct LibraryHighlightsView: View {
                 Text(title).font(.headline)
                 if let note { Text(note).font(.caption).foregroundStyle(.secondary) }
             }
-            .padding(.horizontal, 20)
+            .padding(.leading, 20)
+            .padding(.trailing, 20 + trailingRailWidth)
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: 12) { cards() }
                     .scrollTargetLayout()
             }
-            .contentMargins(.horizontal, 20, for: .scrollContent)
+            .contentMargins(.leading, 20, for: .scrollContent)
+            .contentMargins(.trailing, 20 + trailingRailWidth, for: .scrollContent)
+            .ignoresSafeArea(.container, edges: trailingRailWidth > 0 ? .trailing : [])
             .scrollTargetBehavior(.viewAligned)
         }
     }
@@ -204,6 +209,7 @@ struct LibraryHighlightsView: View {
 
     private func mixCard(_ mix: HomeMix) -> some View {
         let fullQueue = PlaybackQueue.mix(start: mix.start, entries: mix.entries)
+        let overlapsRail = trailingRailWidth > 0 && (recent.isEmpty || arrivals?.items.isEmpty != false)
         return VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 12) {
                 Button {
@@ -271,13 +277,15 @@ struct LibraryHighlightsView: View {
                     }
                 }
             }
-            .padding(.horizontal, 14)
+            .padding(.leading, 14)
+            .padding(.trailing, 14 + (overlapsRail ? trailingRailWidth : 0))
 
             if !mix.entries.isEmpty {
                 Rectangle()
                     .fill(.white.opacity(0.08))
                     .frame(height: 1)
-                    .padding(.horizontal, 14)
+                    .padding(.leading, 14)
+            .padding(.trailing, 14 + (overlapsRail ? trailingRailWidth : 0))
 
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: 10) {
@@ -292,7 +300,9 @@ struct LibraryHighlightsView: View {
                     }
                     .scrollTargetLayout()
                 }
-                .contentMargins(.horizontal, 14, for: .scrollContent)
+                .contentMargins(.leading, 14, for: .scrollContent)
+                .contentMargins(.trailing, 14 + (overlapsRail ? trailingRailWidth : 0), for: .scrollContent)
+                .ignoresSafeArea(.container, edges: trailingRailWidth > 0 ? .trailing : [])
                 .scrollTargetBehavior(.viewAligned)
             }
         }
