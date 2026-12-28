@@ -123,7 +123,8 @@ struct LibraryRootView: View {
                                continuation: tab == .library && model.hasMore ? model.filter : nil)
             }
             .fullScreenCover(item: $homePlayback, onDismiss: refreshAfterPlayback) { playback in
-                HomePlayerView(api: api, queue: playback.queue).preferredColorScheme(.dark)
+                HomePlayerView(api: api, queue: playback.queue, startItem: playback.startItem)
+                    .preferredColorScheme(.dark)
             }
             .fullScreenCover(isPresented: $showImmersive, onDismiss: refreshAfterPlayback) {
                 ImmersiveView(api: api, filter: model.filter, startID: nil)
@@ -397,9 +398,9 @@ struct LibraryRootView: View {
                     seed: currentMixSeed,
                     canCycleMix: mixCandidates.count > 1,
                     refresh: refreshHighlights,
-                    play: { queue in
+                    play: { playback in
                         stopPreview()
-                        homePlayback = HomePlayback(queue: queue)
+                        homePlayback = playback
                     },
                     cycleMix: {
                         mixSeedIndex += 1
