@@ -7,6 +7,20 @@ struct PlaybackQueue {
     private(set) var continuation: LibraryFilter?
     private(set) var offset = 0
     private var known = Set<Int>()
+    private(set) var mixReasons: [Int: String]?
+
+    var isMix: Bool { mixReasons != nil }
+
+    static func mix(start: PeachItem, entries: [PeachMixEntry]) -> Self {
+        var queue = Self(start: start)
+        var reasons = [Int: String]()
+        for entry in entries where entry.item.canPreviewVideo && queue.known.insert(entry.id).inserted {
+            queue.items.append(entry.item)
+            reasons[entry.id] = entry.reason
+        }
+        queue.mixReasons = reasons
+        return queue
+    }
 
     init(start: PeachItem, source: [PeachItem] = [], continuation: LibraryFilter? = nil) {
         guard source.contains(where: { $0.id == start.id }) else {

@@ -39,6 +39,9 @@ struct PlayerQueueButton: View {
 /// Kept outside the video surface and the immersive pager so dragging the
 /// list cannot seek the current video or change the active page.
 struct PlayerQueuePanel: View {
+    let api: PeachAPI
+    let mixReasons: [Int: String]?
+    let startMix: (PlaybackQueue) -> Void
     let items: [PeachItem]
     let currentID: Int
     let hasMore: Bool
@@ -47,13 +50,15 @@ struct PlayerQueuePanel: View {
     let loadMore: () -> Void
     let select: (PeachItem) -> Void
     let close: () -> Void
+    @State private var mixRequest: Int?
+    @State private var mixError: String?
 
     var body: some View {
         ZStack(alignment: .trailing) {
             Color.black.opacity(0.36).ignoresSafeArea().onTapGesture(perform: close)
             VStack(spacing: 0) {
                 HStack {
-                    Text("播放队列").font(.headline)
+                    Text(mixReasons == nil ? "播放队列" : "Mix · 自动连播").font(.headline)
                     Spacer()
                     Button(action: close) {
                         Image(systemName: "xmark").font(.body.weight(.semibold))
@@ -61,6 +66,37 @@ struct PlayerQueuePanel: View {
                     }.accessibilityLabel("关闭队列")
                 }
                 .padding(.leading, 16).padding(.trailing, 6).padding(.vertical, 4)
+                if let current = items.first(where: { $0.id == currentID }), current.canPreviewVideo {
+                    Button { mixRequest = currentID } label: {
+                        HStack {
+                            Label("以当前影片开始 Mix", systemImage: "shuffle")
+                            Spacer()
+                            if mixRequest != nil { ProgressView() }
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 16).frame(minHeight: 46)
+                        .foregroundStyle(PeachTheme.coral)
+                        .background(PeachTheme.coral.opacity(0.1))
+                    }
+                    .disabled(mixRequest != nil)
+                    .accessibilityIdentifier("player.startMix")
+                    .task(id: mixRequest) {
+                        guard let request = mixRequest, request == current.id else { return }
+                        mixError = nil
+                        defer { if mixRequest == request { mixRequest = nil } }
+                        do {
+                            let entries = try await api.mix(id: request)
+                            guard !Task.isCancelled, mixRequest == request else { return }
+                            guard !entries.isEmpty else { mixError = "暂无可播放的相似作品"; return }
+                            startMix(.mix(start: current, entries: entries))
+                        } catch {
+                            if !Task.isCancelled { mixError = error.localizedDescription }
+                        }
+                    }
+                    if let mixError {
+                        Text(mixError).font(.caption).foregroundStyle(.secondary).padding(.vertical, 6)
+                    }
+                }
                 Divider()
                 ScrollViewReader { reader in
                     ScrollView {
@@ -89,6 +125,7 @@ struct PlayerQueuePanel: View {
             .padding(12)
         }
         .preferredColorScheme(.dark)
+        .onChange(of: currentID) { _, _ in mixRequest = nil; mixError = nil }
         .foregroundStyle(.white)
         .buttonStyle(.plain)
         .accessibilityAddTraits(.isModal)
@@ -108,6 +145,9 @@ struct PlayerQueuePanel: View {
                         .foregroundStyle(active ? PeachTheme.coral : .white)
                     Text([item.displayNumber, item.playbackSpecs].filter { !$0.isEmpty }.joined(separator: " · "))
                         .font(.caption).foregroundStyle(.white.opacity(0.65)).lineLimit(1)
+                    if let reason = mixReasons?[item.id], !reason.isEmpty {
+                        Text(reason).font(.caption).foregroundStyle(PeachTheme.coral).lineLimit(2)
+                    }
                 }
                 Spacer(minLength: 0)
                 Text(item.durationText).font(.caption.monospacedDigit())

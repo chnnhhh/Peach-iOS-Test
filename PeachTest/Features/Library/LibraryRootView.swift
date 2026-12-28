@@ -23,6 +23,9 @@ struct LibraryRootView: View {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @StateObject private var model = LibraryModel()
     @State private var serverVersion: PeachVersion?
+    @State private var checkedVersion = false
+    @State private var homePlayback: HomePlayback?
+    @State private var refreshHighlights = 0
     @State private var libraries: [PeachLibrary] = []
     @State private var showFilter = false
     @State private var searchText = ""
@@ -70,9 +73,12 @@ struct LibraryRootView: View {
             .navigationBarHidden(true)
             .toolbar(.hidden, for: .navigationBar)
             .task(id: tab) {
-                if serverVersion == nil, let version = await api.serverVersion(), !Task.isCancelled {
-                    serverVersion = version
-                }
+                guard serverVersion == nil else { return }
+                let version = await api.serverVersion()
+                guard !Task.isCancelled else { return }
+                serverVersion = version
+                api.supportsPlaybackMemory = version?.supportsPlayerHistory == true
+                checkedVersion = true
             }
             .task {
                 if !libraries.isEmpty { await model.reconcileChanges(); return }
@@ -81,7 +87,7 @@ struct LibraryRootView: View {
                 history = (try? await api.searchHistory()) ?? []
             }
             .sheet(isPresented: $showFilter) {
-                FilterSheet(api: api, version: serverVersion, model: model)
+                FilterSheet(api: api, version: serverVersion, libraries: libraries, model: model)
                     .presentationDetents([.large])
                     .presentationDragIndicator(.visible)
             }
@@ -93,6 +99,12 @@ struct LibraryRootView: View {
                 case .stats: StatsView(api: api)
                 case .tasks: TaskCenterView(api: api)
                 case .management: ManagementView(api: api, version: serverVersion)
+                case .savedFilters:
+                    SavedFiltersView(api: api, version: serverVersion, libraries: libraries) { filter in
+                        path = NavigationPath()
+                        tab = .library
+                        Task { await model.applySheet(filter) }
+                    }
                 case .personalList(let state): PersonalListView(api: api, state: state)
                 case .playlists: PlaylistsView(api: api)
                 case .logs: AppLogsView()
@@ -104,10 +116,13 @@ struct LibraryRootView: View {
                                source: tab == .library ? model.items : [],
                                continuation: tab == .library && model.hasMore ? model.filter : nil)
             }
-            .fullScreenCover(isPresented: $showImmersive, onDismiss: { Task { await model.reconcileChanges() } }) {
+            .fullScreenCover(item: $homePlayback, onDismiss: refreshAfterPlayback) { playback in
+                HomePlayerView(api: api, queue: playback.queue).preferredColorScheme(.dark)
+            }
+            .fullScreenCover(isPresented: $showImmersive, onDismiss: refreshAfterPlayback) {
                 ImmersiveView(api: api, filter: model.filter, startID: nil)
             }
-            .fullScreenCover(isPresented: $showWall, onDismiss: { Task { await model.reconcileChanges() } }) {
+            .fullScreenCover(isPresented: $showWall, onDismiss: refreshAfterPlayback) {
                 VideoWallView(api: api, filter: model.filter)
             }
         }
@@ -122,8 +137,18 @@ struct LibraryRootView: View {
         .onChange(of: model.filter) { _, _ in stopPreview() }
         .onChange(of: model.filter.query) { _, value in searchText = value }
         .onChange(of: playbackSessions.retained?.id) { _, _ in validateActivePreview() }
-        .onChange(of: scenePhase) { _, _ in validateActivePreview() }
+        .onChange(of: scenePhase) { old, current in
+            validateActivePreview()
+            if old != .active && current == .active && path.isEmpty && homePlayback == nil {
+                refreshHighlights += 1
+            }
+        }
         .onDisappear { stopPreview() }
+    }
+
+    private func refreshAfterPlayback() {
+        refreshHighlights += 1
+        Task { await model.reconcileChanges() }
     }
 
     private var header: some View {
@@ -182,13 +207,23 @@ struct LibraryRootView: View {
         HStack(spacing: 6) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
+                    NavigationLink(value: AccountRoute.savedFilters) {
+                        Image(systemName: "bookmark.fill")
+                            .font(.footnote).foregroundStyle(PeachTheme.coral)
+                            .frame(width: 36, height: 32).background(PeachTheme.surface, in: Capsule())
+                    }
+                    .accessibilityLabel("已保存的筛选")
+                    .accessibilityIdentifier("library.savedFilters")
                     activeFilters
                     ForEach(CatalogState.available(on: serverVersion)) { state in
                         chip(state.label, selected: model.filter.state == state) {
                             Task { await model.setState(state) }
                         }
                     }
-                    if libraries.count > 1 {
+                    if libraries.count > 1 || (!libraries.isEmpty && model.selectedLibraryID.isEmpty) {
+                        chip("全部媒体库", selected: model.selectedLibraryID.isEmpty) {
+                            Task { await model.select(libraryID: "") }
+                        }
                         ForEach(libraries) { library in
                             chip(library.name, selected: model.selectedLibraryID == library.id) {
                                 Task { await model.select(libraryID: library.id) }
@@ -326,6 +361,14 @@ struct LibraryRootView: View {
     private var content: some View {
         GeometryReader { viewport in
         ScrollView {
+            if checkedVersion && model.filter.showsHighlights && (model.state == .loaded || !model.items.isEmpty) {
+                LibraryHighlightsView(api: api, version: serverVersion, filter: model.filter,
+                                      seed: HomeMix.seed(in: Array(model.items.prefix(60))), refresh: refreshHighlights) { queue in
+                    stopPreview()
+                    homePlayback = HomePlayback(queue: queue)
+                }
+                .id(model.filter.arrivalsFilter.libraryID + (model.filter.javOnly ? "-jav" : "-all"))
+            }
             if model.items.isEmpty {
                 emptyState
                     .frame(maxWidth: .infinity, minHeight: 380)
@@ -364,7 +407,7 @@ struct LibraryRootView: View {
             previewViewport = viewport.size
             validateActivePreview()
         }
-        .refreshable { stopPreview(); await model.reload() }
+        .refreshable { stopPreview(); refreshHighlights += 1; await model.reload() }
         }
     }
 
@@ -388,7 +431,7 @@ struct LibraryRootView: View {
 
     private func validateActivePreview() {
         guard let active = previewID else { return }
-        guard !preferences.sfw, tab == .library, path.isEmpty, !showFilter, !showWall, !showImmersive,
+        guard !preferences.sfw, tab == .library, path.isEmpty, !showFilter, !showWall, !showImmersive, homePlayback == nil,
               preferences.density == .big, scenePhase == .active, playbackSessions.retained == nil else {
             stopPreview()
             return
@@ -529,10 +572,9 @@ struct LibraryRootView: View {
     private func loadLibraries() async {
         do {
             libraries = try await api.libraries()
-            if let library = libraries.first(where: { $0.id == model.selectedLibraryID }) ?? libraries.first {
-                model.selectedLibraryID = library.id
-                await model.reload()
-            }
+            let library = libraries.first(where: { $0.id == model.selectedLibraryID }) ?? libraries.first
+            model.selectedLibraryID = library?.id ?? ""
+            await model.reload()
         } catch {
             model.selectedLibraryID = ""
             model.filter.libraryID = ""
@@ -552,6 +594,7 @@ struct LibraryRootView: View {
 
 enum AccountRoute: Hashable {
     case stats
+    case savedFilters
     case personalList(CatalogState)
     case tasks
     case management

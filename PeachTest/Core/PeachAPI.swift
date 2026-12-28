@@ -21,7 +21,7 @@ final class PeachOriginRedirects: NSObject, URLSessionTaskDelegate {
 }
 
 /// One client for the running Peach instance. Reads use the authenticated
-/// session; data writes mirror the web contract at 0.52.0 and send `Origin`.
+/// session. Native writes can omit the browser Origin behind a reverse proxy.
 final class PeachAPI: @unchecked Sendable {
     nonisolated static let defaultAddress = "http://192.168.5.5:8900/"
 
@@ -31,6 +31,7 @@ final class PeachAPI: @unchecked Sendable {
     private let decoder = JSONDecoder()
     private let savedPassword: (@Sendable () throws -> String?)?
     private let renewal = PeachLoginRenewal()
+    @MainActor var supportsPlaybackMemory = false
 
     init(baseURL: URL, session: URLSession? = nil, savedPassword: (@Sendable () throws -> String?)? = nil) {
         self.baseURL = baseURL
@@ -319,11 +320,7 @@ final class PeachAPI: @unchecked Sendable {
     }
 
     func related(id: Int, limit: Int = 28) async throws -> [PeachItem] {
-        let response: PeachRelatedResponse = try await get("/api/related", query: [
-            URLQueryItem(name: "id", value: String(id)),
-            URLQueryItem(name: "limit", value: String(limit))
-        ])
-        return response.items
+        try await mix(id: id, limit: limit).map(\.item)
     }
 
     func stats() async throws -> PeachStats {
@@ -594,8 +591,9 @@ final class PeachAPI: @unchecked Sendable {
         return query
     }
 
-    private func get<T: Decodable>(_ path: String, query: [URLQueryItem] = []) async throws -> T {
+    func get<T: Decodable>(_ path: String, query: [URLQueryItem] = [], timeout: TimeInterval? = nil) async throws -> T {
         var request = URLRequest(url: url(path: path, query: query))
+        if let timeout { request.timeoutInterval = timeout }
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.cachePolicy = .reloadIgnoringLocalCacheData
         let (data, http) = try await authenticatedData(for: request)
@@ -605,9 +603,10 @@ final class PeachAPI: @unchecked Sendable {
         return try decoder.decode(T.self, from: data)
     }
 
-    private func post<T: Decodable>(_ path: String, query: [URLQueryItem] = [], body: [String: Any], includeOrigin: Bool = true) async throws -> T {
+    func post<T: Decodable>(_ path: String, query: [URLQueryItem] = [], body: [String: Any],
+                            includeOrigin: Bool = true, method: String = "POST") async throws -> T {
         var request = URLRequest(url: url(path: path, query: query))
-        request.httpMethod = "POST"
+        request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if includeOrigin { request.setValue(baseURL.absoluteString, forHTTPHeaderField: "Origin") }

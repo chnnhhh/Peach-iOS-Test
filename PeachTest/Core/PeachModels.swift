@@ -451,10 +451,6 @@ struct PeachSearchHistoryResponse: Decodable, Sendable {
     let items: [String]
 }
 
-struct PeachRelatedResponse: Decodable, Sendable {
-    let items: [PeachItem]
-}
-
 struct PeachLibraryShortcuts: Decodable, Sendable {
     let favorites: [PeachFavorite]
     let filters: [PeachSavedFilter]
@@ -794,7 +790,7 @@ struct PeachLibraryProcessing: Decodable, Sendable {
     }
 }
 
-enum CatalogState: String, CaseIterable, Identifiable, Sendable {
+enum CatalogState: String, Codable, CaseIterable, Identifiable, Sendable {
     case all = ""
     case fresh
     case liked
@@ -824,8 +820,8 @@ enum CatalogState: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-enum CatalogSort: String, CaseIterable, Identifiable, Sendable {
-    case seed, rating, o, plays, dur, size, new, played, release
+enum CatalogSort: String, Codable, CaseIterable, Identifiable, Sendable {
+    case seed, rating, o, plays, dur, size, new, played, release, name
 
     var id: String { rawValue }
 
@@ -840,6 +836,7 @@ enum CatalogSort: String, CaseIterable, Identifiable, Sendable {
         case .new: return "入库时间"
         case .played: return "观看时间"
         case .release: return "发行时间"
+        case .name: return "片名"
         }
     }
 
@@ -862,7 +859,7 @@ enum WallImage: String, CaseIterable, Identifiable, Sendable {
     var label: String { self == .cover ? "封面" : "缩略图" }
 }
 
-struct LibraryFilter: Equatable, Sendable {
+struct LibraryFilter: Codable, Equatable, Sendable {
     var libraryID = ""
     var query = ""
     var performer: String?

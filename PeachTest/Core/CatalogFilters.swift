@@ -20,6 +20,8 @@ struct PeachVersion: Equatable, Sendable {
 
     var supportsColumns: Bool { major > 0 || minor >= 59 }
     var supportsRanges: Bool { major > 0 || minor >= 60 }
+    var supportsFilterQueues: Bool { major > 0 || minor >= 63 }
+    var supportsPlayerHistory: Bool { major > 0 || minor >= 64 }
     var supportsPersonalLists: Bool { major > 0 || minor >= 65 }
 }
 
@@ -32,7 +34,7 @@ extension PeachConfiguration {
     }
 }
 
-enum CatalogMetric: String, CaseIterable, Identifiable, Sendable {
+enum CatalogMetric: String, CaseIterable, Identifiable, Codable, Sendable {
     case duration = "dur", size, plays, climax = "o"
     var id: String { rawValue }
     var label: String {
@@ -53,7 +55,7 @@ enum CatalogMetric: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-struct CatalogBounds: Equatable, Sendable {
+struct CatalogBounds: Equatable, Codable, Sendable {
     var minimum = ""
     var maximum = ""
     var isEmpty: Bool { minimum.isEmpty && maximum.isEmpty }
@@ -75,7 +77,7 @@ struct CatalogBounds: Equatable, Sendable {
     }
 }
 
-struct CatalogFilters: Equatable, Sendable {
+struct CatalogFilters: Equatable, Codable, Sendable {
     var tags: Set<String> = []
     var matchAny = false
     var excludedTags: Set<String> = []
@@ -86,6 +88,10 @@ struct CatalogFilters: Equatable, Sendable {
     var ratings: Set<String> = []
     var resolutions: Set<String> = []
     var ranges: [CatalogMetric: CatalogBounds] = [:]
+    var webScope: WebFilterScope?
+
+    var webScopeLabel: String? { webScope?.label }
+    mutating func clearWebScope() { webScope = nil }
 
     subscript(metric: CatalogMetric) -> CatalogBounds {
         get { ranges[metric] ?? CatalogBounds() }
@@ -94,7 +100,7 @@ struct CatalogFilters: Equatable, Sendable {
 
     var activeCount: Int {
         [!tags.isEmpty, !excludedTags.isEmpty, !years.isEmpty, !regions.isEmpty, !orientation.isEmpty,
-         thumbnailsOnly, !ratings.isEmpty, !resolutions.isEmpty].filter { $0 }.count
+         thumbnailsOnly, !ratings.isEmpty, !resolutions.isEmpty, webScope != nil].filter { $0 }.count
             + ranges.values.filter { !$0.isEmpty }.count
     }
 
@@ -119,6 +125,7 @@ struct CatalogFilters: Equatable, Sendable {
         add("region", regions.sorted().joined(separator: ","))
         add("orient", orientation)
         if thumbnailsOnly { add("thumb", "1") }
+        if let webScope { query += webScope.queryItems }
 
         var columns: [String: Any] = [:]
         if !excludedTags.isEmpty { columns["tags"] = ["exclude": excludedTags.sorted()] }

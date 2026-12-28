@@ -5,6 +5,9 @@ struct ImmersiveView: View {
     let filter: LibraryFilter
     var startID: Int?
     var queue: [PeachItem]?
+    var queueContinuation: LibraryFilter?
+    var truncated = false
+    @State private var mix: PlaybackQueue?
 
     @Environment(\.dismiss) private var dismiss
     @State private var items: [PeachItem] = []
@@ -102,7 +105,8 @@ struct ImmersiveView: View {
         .allowsHitTesting(!showsQueue)
         .overlay {
             if showsQueue, let currentID {
-                PlayerQueuePanel(items: items, currentID: currentID, hasMore: canRefill,
+                PlayerQueuePanel(api: api, mixReasons: mix?.mixReasons, startMix: startMix,
+                                 items: items, currentID: currentID, hasMore: canRefill,
                                  loading: pagination.loading, failed: loadMoreError != nil,
                                  loadMore: { requestRefill(force: true) },
                                  select: { item in
@@ -204,7 +208,7 @@ struct ImmersiveView: View {
     }
 
     private func startPiP(_ session: PlayerPresentation) {
-        session.playbackQueue = PlaybackQueue(start: session.item, source: items)
+        session.playbackQueue = mix ?? PlaybackQueue(start: session.item, source: items)
         session.message = nil
         session.startPiP()
     }
@@ -242,7 +246,21 @@ struct ImmersiveView: View {
         .duoRightBackButton(icon: "xmark", label: "关闭", alwaysUseRight: true) { dismiss() }
     }
 
-    private var canRefill: Bool { queue == nil && !pagination.exhausted }
+    private var canRefill: Bool {
+        mix == nil && (queue == nil || queueContinuation != nil) && !pagination.exhausted
+    }
+
+    private func startMix(_ queue: PlaybackQueue) {
+        guard queue.items.first?.id == currentID else { return }
+        refillTask?.cancel()
+        pendingAdvanceFrom = nil
+        loadMoreError = nil
+        mix = queue
+        items = queue.items
+        showsQueue = false
+        controls.show()
+        showToast("Mix 已开启，接下来自动播放 \(items.count - 1) 部相似作品")
+    }
 
     private var queueActions: PlayerQueueActions {
         PlayerQueueActions(index: items.firstIndex { $0.id == currentID } ?? 0,
@@ -266,12 +284,15 @@ struct ImmersiveView: View {
 
     private func appendPage() async throws {
         guard pagination.begin() else { return }
-        var sample = filter
-        sample.sort = .seed
-        sample.seed = pagination.seed
+        var sample = queueContinuation ?? filter
+        if queueContinuation == nil {
+            sample.sort = .seed
+            sample.seed = pagination.seed
+        }
         do {
             let page = try await api.items(sample, offset: pagination.offset, limit: 60)
             try Task.checkCancellation()
+            guard mix == nil else { throw CancellationError() }
             let end = pagination.offset + page.items.count
             let total = page.hasMore.map { $0 ? end + 1 : end } ?? page.total ?? (end + (page.items.count == 60 ? 1 : 0))
             pagination.finish(received: page.items.count, total: total)
@@ -291,7 +312,7 @@ struct ImmersiveView: View {
     }
 
     private func refillIfNeeded(force: Bool) async {
-        guard !loading, queue == nil, !pagination.loading,
+        guard !loading, canRefill, !pagination.loading,
               let currentID, let index = items.firstIndex(where: { $0.id == currentID }),
               force || index >= items.count - 3 else { return }
         loadMoreError = nil
@@ -321,9 +342,15 @@ struct ImmersiveView: View {
     private func load() async {
         loading = true
         defer { loading = false; requestRefill() }
-        if let queue, !queue.isEmpty {
-            items = queue
-            currentID = queue.contains(where: { $0.id == startID }) ? startID : queue.first?.id
+        if let queue {
+            guard let first = queue.first(where: \.canPreviewVideo) else {
+                error = "当前队列没有可直接播放的内容"
+                return
+            }
+            items = PlaybackQueue(start: first, source: queue).items
+            if truncated { showToast("Peach 仅返回前 200 部，当前可播放 \(items.count) 部") }
+            if queueContinuation != nil { pagination.finish(received: queue.count, total: Int.max) }
+            currentID = items.contains(where: { $0.id == startID }) ? startID : first.id
             return
         }
         do {

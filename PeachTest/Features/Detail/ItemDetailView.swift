@@ -30,9 +30,14 @@ struct ItemDetailView: View {
     var body: some View {
         ZStack(alignment: .bottom) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
+                LazyVStack(alignment: .leading, spacing: 0) {
                     hero
                     metadata
+                    SimilarWorks(item: current, api: api) { entries in
+                        playback = .regular(item: current, api: api, queue: .mix(start: current, entries: entries))
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.top, 22)
                 }
                 .padding(.bottom, 110)
             }

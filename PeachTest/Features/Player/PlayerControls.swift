@@ -185,7 +185,7 @@ struct PlayerTransport: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            if let queue {
+            if let queue, queue.count > 1 || queue.hasMore {
                 playerIcon("backward.end.fill", label: "上一部") { queue.advance(-1) }
                     .disabled(!queue.canGoBack).opacity(queue.canGoBack ? 1 : 0.35)
             }
@@ -196,7 +196,7 @@ struct PlayerTransport: View {
                 playerIcon("goforward.15", label: "前进 15 秒") { model.skip(by: 15) }
             }
             .disabled(model.phase != .ready)
-            if let queue {
+            if let queue, queue.count > 1 || queue.hasMore {
                 playerIcon("forward.end.fill", label: "下一部") { queue.advance(1) }
                     .disabled(!queue.canGoForward).opacity(queue.canGoForward ? 1 : 0.35)
             }

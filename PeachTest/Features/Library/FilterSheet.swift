@@ -3,17 +3,21 @@ import SwiftUI
 struct FilterSheet: View {
     let api: PeachAPI
     let version: PeachVersion?
+    let libraries: [PeachLibrary]
     @ObservedObject var model: LibraryModel
     @Environment(\.dismiss) private var dismiss
     @State private var draft: LibraryFilter
     @State private var facets: PeachFacets?
-    @State private var loadedJavOnly: Bool?
+    @State private var loadedScope: LibraryFilter?
+    @State private var saved: SavedLibraryFilter?
+    @State private var naming = false
     @State private var error: String?
     @FocusState private var typing: Bool
 
-    init(api: PeachAPI, version: PeachVersion?, model: LibraryModel) {
+    init(api: PeachAPI, version: PeachVersion?, libraries: [PeachLibrary], model: LibraryModel) {
         self.api = api
         self.version = version
+        self.libraries = libraries
         self.model = model
         _draft = State(initialValue: model.filter)
     }
@@ -30,6 +34,18 @@ struct FilterSheet: View {
                         .focused($typing)
                         .submitLabel(.search)
                         .onSubmit { apply() }
+                    if !libraries.isEmpty {
+                        Picker("媒体库", selection: $draft.libraryID) {
+                            Text("全部媒体库").tag("")
+                            ForEach(libraries) { library in Text(library.name).tag(library.id) }
+                        }
+                    }
+                    if let scope = draft.advanced.webScopeLabel {
+                        LabeledContent("网页范围") {
+                            Text(scope)
+                            Button("移除") { draft.advanced.clearWebScope() }
+                        }
+                    }
                     Toggle("仅看 JAV", isOn: $draft.javOnly)
                     Picker("状态", selection: $draft.state) {
                         ForEach(CatalogState.available(on: version)) { state in
@@ -42,6 +58,15 @@ struct FilterSheet: View {
                         }
                     }
                     if draft.sort.supportsDirection { Toggle("升序", isOn: $draft.ascending) }
+                    Button { naming = true } label: {
+                        Label("保存筛选", systemImage: "bookmark")
+                    }
+                    .disabled(draft.advanced.validationError != nil)
+                    .accessibilityIdentifier("filter.save")
+                    if let saved {
+                        Text("已\(saved.isLocal ? "在本机保存" : "同步到 Peach")「\(saved.name)」")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
                 }
                 subjects
                 video
@@ -56,6 +81,13 @@ struct FilterSheet: View {
             .background(PeachTheme.background)
             .navigationTitle("筛选与排序")
             .navigationBarTitleDisplayMode(.inline)
+            .navigationDestination(isPresented: $naming) {
+                SaveFilterView(api: api, filter: draft) { entry in
+                    saved = entry
+                    naming = false
+                }
+            }
+            .onChange(of: draft) { _, _ in saved = nil }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
@@ -81,7 +113,7 @@ struct FilterSheet: View {
                 }
                 .padding(.horizontal, 22).frame(minHeight: 48).background(.bar)
             }
-            .task(id: draft.javOnly) { await loadFacets() }
+            .task(id: facetScope) { await loadFacets() }
         }
         .tint(PeachTheme.coral)
         .preferredColorScheme(.dark)
@@ -190,19 +222,23 @@ struct FilterSheet: View {
         }
     }
 
+    private var facetScope: LibraryFilter {
+        LibraryFilter(libraryID: draft.libraryID, javOnly: draft.javOnly)
+    }
+
     private func loadFacets() async {
-        let javOnly = draft.javOnly
-        guard facets == nil || loadedJavOnly != javOnly else { return }
+        let scope = facetScope
+        guard facets == nil || loadedScope != scope else { return }
         facets = nil
         error = nil
         do {
-            let result = try await api.facets(draft)
+            let result = try await api.facets(scope)
             try Task.checkCancellation()
-            guard draft.javOnly == javOnly else { return }
-            loadedJavOnly = javOnly
+            guard facetScope == scope else { return }
+            loadedScope = scope
             facets = result
         } catch {
-            if !Task.isCancelled, draft.javOnly == javOnly { self.error = error.localizedDescription }
+            if !Task.isCancelled, facetScope == scope { self.error = error.localizedDescription }
         }
     }
 

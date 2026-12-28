@@ -44,8 +44,8 @@ struct InteractiveSeek {
 
 /// Player state shared by the detail stage, the wall and immersive mode.
 ///
-/// It mirrors the 0.52.0 web player: one stream session per mount, a resume
-/// position from local memory (falling back to the server's `leave_ratio`),
+/// One stream session per mount, with the latest local or server checkpoint
+/// (falling back to the server's `leave_ratio`),
 /// `/api/play` once at first start, and `/api/activity` every ten seconds plus
 /// on pause, seek, end and teardown. Only real elapsed playback is accumulated.
 @MainActor
@@ -94,6 +94,7 @@ final class PlaybackController: ObservableObject {
     var onEnded: (() -> Void)?
 
     private let api: PeachAPI
+    private let memory: PlayerMemory
     private var timeObserver: Any?
     private var itemStatus: NSKeyValueObservation?
     private var timeControlStatus: NSKeyValueObservation?
@@ -119,6 +120,7 @@ final class PlaybackController: ObservableObject {
     private var lastTick: Date?
     private var lastActivityAt = Date.distantPast
     private var pendingResume: Double?
+    private var lastCheckpoint: Double?
     private var fallbackCursor: AVSampleCursor?
     private var pendingAVSeek: UUID?
     private var endObserver: NSObjectProtocol?
@@ -130,10 +132,12 @@ final class PlaybackController: ObservableObject {
     private var didEnd = false
 
     init(api: PeachAPI, item: PeachItem, previewOnly: Bool = false, usesDirectAVRateControl: Bool = false,
+         memory: PlayerMemory = .shared,
          makeLocalPlayer: (@MainActor (URL, LocalOriginalDecoder) -> (any LocalOriginalPlayer)?)? = nil) {
         self.previewOnly = previewOnly
         self.usesDirectAVRateControl = usesDirectAVRateControl
         self.api = api
+        self.memory = memory
         self.item = item
         self.isMuted = previewOnly
         self.makeLocalPlayer = makeLocalPlayer ?? { url, decoder in
@@ -167,12 +171,9 @@ final class PlaybackController: ObservableObject {
         guard !started else { return }
         started = true
         phase = .preparing
-        if !previewOnly, !fromBeginning {
-            pendingResume = PlayerMemory.shared.position(for: item.id) ?? item.resumeTime
-        } else {
-            pendingResume = nil
-        }
-        await prepareStream(for: sessionID)
+        lastCheckpoint = nil
+        pendingResume = nil
+        await prepareStream(for: sessionID, restore: !previewOnly && !fromBeginning)
     }
 
     func retryFromBeginning() async {
@@ -188,7 +189,7 @@ final class PlaybackController: ObservableObject {
         requestedSession == sessionID && !stopped && intent.isActive && !Task.isCancelled
     }
 
-    private func prepareStream(for requestedSession: String) async {
+    private func prepareStream(for requestedSession: String, restore: Bool) async {
         guard canInstallStream(for: requestedSession) else { return }
         PeachRuntimeLogger.shared.log(
             "准备播放源 id=\(item.id) name=\(item.name) previewOnly=\(previewOnly)",
@@ -198,7 +199,7 @@ final class PlaybackController: ObservableObject {
             fields: ["item_id": String(item.id), "preview_only": previewOnly ? "true" : "false"]
         )
         do {
-            try await prepareOriginal(for: requestedSession)
+            try await prepareOriginal(for: requestedSession, restore: restore)
         } catch {
             guard requestedSession == sessionID, !stopped, !Task.isCancelled else { return }
             PeachRuntimeLogger.shared.log(
@@ -211,9 +212,13 @@ final class PlaybackController: ObservableObject {
         }
     }
 
-    private func prepareOriginal(for requestedSession: String) async throws {
-        let source = try await api.originalPlaybackURL(id: item.id)
+    private func prepareOriginal(for requestedSession: String, restore: Bool) async throws {
+        // Overlap the short memory lookup with the existing stream ticket.
+        async let ticket = api.originalPlaybackURL(id: item.id)
+        let resume = restore ? await api.resumeSeconds(for: item, memory: memory) : nil
+        let source = try await ticket
         guard canInstallStream(for: requestedSession) else { return }
+        pendingResume = resume
         if item.canProbeOriginalWithAVFoundation {
             var asset = AVURLAsset(url: source)
             do {
@@ -310,7 +315,7 @@ final class PlaybackController: ObservableObject {
             else { backend.setPlayback(true, rate: 1) }
             return
         }
-        if let target = pendingResume, target > 5, duration <= 0 || target < duration - 10 {
+        if let target = pendingResume, RecentPlayback.isResumable(target, duration: duration) {
             currentTime = target
             backend.seek(to: target) { _ in }
         }
@@ -322,7 +327,7 @@ final class PlaybackController: ObservableObject {
     func togglePlayback() {
         intent.wantsPlayback.toggle()
         applyPlaybackIntent()
-        if !intent.wantsPlayback { flushActivity() }
+        if !intent.wantsPlayback { flushActivity(force: true) }
     }
 
     func doubleTap(at fraction: Double) -> String {
@@ -349,7 +354,7 @@ final class PlaybackController: ObservableObject {
             intent.scrubbing = false
             isScrubbing = false
             seekPreview = nil
-            flushActivity()
+            flushActivity(force: true)
             // A pending ticket must not survive a page switch. Its late result is
             // rejected by session identity, including a quick return to this page.
             if started, !hasVideoSurface, !stopped {
@@ -374,7 +379,7 @@ final class PlaybackController: ObservableObject {
         endBoost()
         intent.wantsPlayback = false
         applyPlaybackIntent()
-        flushActivity()
+        flushActivity(force: true)
     }
 
     func resume() {
@@ -411,6 +416,7 @@ final class PlaybackController: ObservableObject {
         guard hasVideoSurface, time.isFinite else { completion?(); return }
         seekPreview = nil
         let clamped = max(0, min(time, duration > 0 ? duration : time))
+        if clamped < duration { didEnd = false }
         let request = InteractiveSeek(target: clamped, origin: currentTime, duration: duration,
                                       enabled: interactive && intent.mayPlay && !previewOnly)
         currentTime = clamped
@@ -421,8 +427,7 @@ final class PlaybackController: ObservableObject {
                       let reached else { return }
                 self.currentTime = reached
                 self.seeks += 1
-                if !self.previewOnly { PlayerMemory.shared.save(reached, for: self.item.id) }
-                self.flushActivity()
+                self.flushActivity(landing: reached)
             }
             return
         }
@@ -440,7 +445,7 @@ final class PlaybackController: ObservableObject {
                 guard finished, reached.isFinite else { return }
                 self.currentTime = reached
                 self.seeks += 1
-                self.flushActivity()
+                self.flushActivity(landing: reached)
             }
         }
     }
@@ -531,9 +536,6 @@ final class PlaybackController: ObservableObject {
         endBoost()
         isPiPActive = false
         stopPreviewHops()
-        if !previewOnly, let position = reportingPosition, !didEnd {
-            if position.isFinite, position > 1 { PlayerMemory.shared.save(position, for: item.id) }
-        }
         flushActivity(force: true)
         stopped = true
         intent.isActive = false
@@ -597,22 +599,34 @@ final class PlaybackController: ObservableObject {
         }
     }
 
-    private func flushActivity(force: Bool = false, ended: Bool = false) {
-        guard !previewOnly, let position = reportingPosition else { return }
-        guard !stopped || force else { return }
+    private func checkpoint(_ seconds: Double) {
+        guard item.location != "online", seconds != lastCheckpoint else { return }
+        lastCheckpoint = seconds
+        guard let point = memory.record(seconds, for: item.id, on: api.baseURL),
+              api.supportsPlaybackMemory else { return }
+        Task { [api, memory, id = item.id] in await api.syncPosition(point, id: id, memory: memory) }
+    }
+
+    private func flushActivity(force: Bool = false, ended: Bool = false, landing: Double? = nil) {
+        guard !previewOnly, !stopped, !didEnd || ended else { return }
+        // A natural end may arrive after the decoder dropped its last frame.
+        if ended { checkpoint(0) }
+        guard let position = landing ?? reportingPosition, position.isFinite else { return }
         let total = duration > 0 ? duration : (item.duration ?? 0)
         let delta = watchSeconds
         let seekCount = seeks
+        if !ended, seekCount > 0 || position > 1 && (force || delta >= 1) {
+            checkpoint(position)
+        }
         guard ended || delta >= 1 || seekCount > 0 else { return }
         watchSeconds = 0
         seeks = 0
         lastActivityAt = Date()
-        guard position.isFinite, total > 0 else { return }
+        guard total > 0 else { return }
         Task { [api, item] in
             try? await api.activity(id: item.id, position: position, duration: total,
                                     delta: delta, ended: ended, seeks: seekCount)
         }
-        if !ended { PlayerMemory.shared.save(position, for: item.id) }
     }
 
     private var reportingPosition: Double? {
@@ -666,8 +680,8 @@ final class PlaybackController: ObservableObject {
     }
 
     private func finishPlayback() {
+        guard !didEnd else { return }
         didEnd = true
-        if !previewOnly { PlayerMemory.shared.clear(item.id) }
         flushActivity(force: true, ended: true)
         onEnded?()
     }
@@ -1011,9 +1025,16 @@ final class PlaybackController: ObservableObject {
     private func restorePositionIfNeeded(_ player: AVPlayer) {
         guard let target = pendingResume else { return }
         pendingResume = nil
-        guard duration > 0, target > 5, target < duration - 10 else { return }
+        guard RecentPlayback.isResumable(target, duration: duration) else { return }
+        let id = UUID()
+        pendingAVSeek = id
         player.seek(to: CMTime(seconds: target, preferredTimescale: 600),
-                    toleranceBefore: .zero, toleranceAfter: .zero)
+                    toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.pendingAVSeek == id else { return }
+                self.pendingAVSeek = nil
+            }
+        }
         currentTime = target
     }
 

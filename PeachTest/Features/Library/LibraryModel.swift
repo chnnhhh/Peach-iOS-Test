@@ -171,6 +171,7 @@ final class LibraryModel: ObservableObject {
     }
 
     func applySheet(_ updated: LibraryFilter) async {
+        selectedLibraryID = updated.libraryID
         filter = updated
         saveOrder()
         await reload()

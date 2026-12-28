@@ -31,6 +31,9 @@ struct AccountHubView: View {
                 Text("SFW 模式会模糊封面、头像和预览。点击「播放手势」可分别调节左右滑动快进/快退灵敏度。")
             }
             Section("个人记录") {
+                NavigationLink(value: AccountRoute.savedFilters) {
+                    Label("已保存的筛选", systemImage: "bookmark")
+                }
                 if version?.supportsPersonalLists == true {
                     NavigationLink(value: AccountRoute.personalList(.liked)) {
                         Label("我喜欢的", systemImage: "heart.fill")

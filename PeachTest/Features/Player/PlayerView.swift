@@ -22,7 +22,7 @@ struct PlayerView: View {
     private var index: Int { queue.items.firstIndex { $0.id == session.item.id } ?? 0 }
 
     private var actions: PlayerQueueActions? {
-        guard !preserveOnExit, queue.items.count > 1 || queue.continuation != nil else { return nil }
+        guard !preserveOnExit, session.item.canPreviewVideo || queue.items.count > 1 || queue.continuation != nil else { return nil }
         return PlayerQueueActions(index: index, count: queue.items.count, hasMore: queue.continuation != nil,
                                   advance: advance, show: { showsQueue = true })
     }
@@ -34,19 +34,42 @@ struct PlayerView: View {
             .allowsHitTesting(!showsQueue)
             .overlay {
                 if showsQueue {
-                    PlayerQueuePanel(items: queue.items, currentID: session.item.id,
+                    PlayerQueuePanel(api: session.api, mixReasons: queue.mixReasons, startMix: startMix,
+                                     items: queue.items, currentID: session.item.id,
                                      hasMore: queue.continuation != nil, loading: refill != nil,
                                      failed: refillFailed, loadMore: loadMore, select: select,
                                      close: { showsQueue = false })
                 }
             }
             .onChange(of: session.id, initial: true) { _, _ in
+                if queue.isMix { enableMixPlayback() }
                 if index >= queue.items.count - 3 { loadMore() }
             }
             .onDisappear {
+                if queue.isMix { session.controller.onEnded = nil }
                 refill?.cancel()
                 orientation.restore()
             }
+    }
+
+    private func enableMixPlayback() {
+        let id = session.id
+        session.controller.onEnded = {
+            guard session.id == id, queue.isMix, !session.controller.isPiPActive else { return }
+            advance(1)
+        }
+    }
+
+    private func startMix(_ mix: PlaybackQueue) {
+        guard mix.items.first?.id == session.item.id else { return }
+        refill?.cancel()
+        pendingAdvance = nil
+        refillFailed = false
+        queue = mix
+        session.playbackQueue = mix
+        enableMixPlayback()
+        showsQueue = false
+        session.message = "Mix 已开启，接下来自动播放 \(mix.items.count - 1) 部相似作品"
     }
 
     private func select(_ item: PeachItem) {
@@ -54,6 +77,7 @@ struct PlayerView: View {
         pendingAdvance = nil
         guard item.id != session.item.id, !session.controller.isPiPActive else { return }
         let muted = session.controller.isMuted
+        if queue.isMix { session.controller.onEnded = nil }
         session.close()
         let next = PlayerPresentation.regular(item: item, api: session.api, queue: queue)
         next.controller.setMuted(muted)
