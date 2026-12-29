@@ -419,16 +419,19 @@ final class PeachAPI: @unchecked Sendable {
         let add = selected.filter { !item.tags.contains($0) }
         let remove = item.tags.filter { !selected.contains($0) }
         guard !add.isEmpty || !remove.isEmpty else { return item }
-        struct Saved: Decodable { let ok: Bool; let item: PeachItem }
+        struct Saved: Decodable { let ok: Bool; let changed: Bool?; let item: PeachItem }
         let saved: Saved = try await post("/api/item-edit", body: [
             "id": item.id, "expected_revision": revision,
             "tags": ["add": add, "remove": remove]
         ])
-        guard saved.ok, saved.item.id == item.id, let next = saved.item.mutationRevision, next > revision else {
+        guard saved.ok, saved.item.id == item.id, let next = saved.item.mutationRevision,
+              next > revision || (next == revision && saved.changed == false) else {
             throw PeachAPIError(message: "未确认保存结果，请刷新详情")
         }
-        tagVersion += 1
-        tagEdits[item.id] = (tagVersion, saved.item.tags)
+        if next > revision || saved.item.tags != item.tags {
+            tagVersion += 1
+            tagEdits[item.id] = (tagVersion, saved.item.tags)
+        }
         return saved.item
     }
 

@@ -66,6 +66,7 @@ struct ItemDetailView: View {
                 model.accept(saved)
                 editing = nil
                 showToast("标签已更新", undo: nil)
+                return saved.tags
             } reload: {
                 editing = nil
                 await model.refresh()
@@ -275,6 +276,7 @@ struct ItemDetailView: View {
                         .font(.subheadline).foregroundStyle(PeachTheme.coral)
                 }
                 .disabled(busy || current.mutationRevision == nil)
+                .accessibilityIdentifier("detail.editTags")
             }
             FlowLayout(spacing: 7) {
                 ForEach(pinned, id: \.self) { value in
