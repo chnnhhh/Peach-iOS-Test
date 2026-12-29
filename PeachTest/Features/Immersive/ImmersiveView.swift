@@ -72,7 +72,7 @@ struct ImmersiveView: View {
                 }
             }
             if !fullscreen {
-                if !showsQueue { closeButton }
+                if !showsQueue && controls.visible { closeButton }
             } else if !showsQueue, detailItem == nil, let session = activePresentation, session.item.id == currentID {
                 PlayerControls(session: session, model: session.controller, orientation: orientation, visibility: $controls,
                                fullscreen: true, queue: queueActions, pausesFullscreenPlaybackWhileDragging: true,
@@ -113,7 +113,7 @@ struct ImmersiveView: View {
                                      pendingAdvanceFrom = nil
                                      self.currentID = item.id
                                      showsQueue = false
-                                 }, close: { showsQueue = false; controls.show() })
+                                 }, close: { showsQueue = false })
             }
         }
         .background(PlaybackWindowAnchor(orientation: orientation).allowsHitTesting(false))
@@ -126,6 +126,7 @@ struct ImmersiveView: View {
             requestRefill()
         }
         .onChange(of: fullscreen) { _, _ in controls.show() }
+        .onChange(of: showsQueue) { _, open in if !open { controls.show() } }
         .onChange(of: detailItem?.id) { _, _ in controls.show() }
         .onDisappear { refillTask?.cancel(); orientation.restore(); activePresentation = nil }
         .environmentObject(orientation)
@@ -150,7 +151,8 @@ struct ImmersiveView: View {
                         ForEach(items) { item in
                             ImmersivePage(api: api, item: item,
                                           isActive: currentID == item.id && detailItem == nil,
-                                          controls: $controls, muted: $muted, fullscreen: fullscreen, insets: insets,
+                                          controls: $controls, muted: $muted, fullscreen: fullscreen,
+                                          showsQueue: showsQueue, insets: insets,
                                           onEnded: { if currentID == item.id { advance(1) } },
                                           onOpenDetail: { detailItem = item },
                                           onFeedback: { kind, count, mark in feedback(kind, item: item, count: count, mark: mark) },
@@ -178,14 +180,16 @@ struct ImmersiveView: View {
                 .onPreferenceChange(ImmersiveSeekBarHeight.self) { seekBarHeight = $0 }
             }
             .overlay(alignment: .bottomTrailing) {
-                if !fullscreen, !showsQueue, detailItem == nil, let session = activePresentation,
+                if !fullscreen, controls.visible, !showsQueue, detailItem == nil, let session = activePresentation,
                    session.item.id == currentID {
                     HStack(spacing: 0) {
-                        PlayerTransport(model: session.controller, queue: queueActions)
+                        PlayerTransport(model: session.controller, queue: queueActions,
+                                        onInteraction: { controls.noteActivity() })
                             .padding(.horizontal, 5)
                             .playerGlass(Capsule())
                         Spacer(minLength: 0)
                         ImmersiveModeControls(session: session, landscape: orientation.landscape,
+                                              onInteraction: { controls.noteActivity() },
                                               onPiP: { startPiP(session) },
                                               onRotate: { onError in rotate(onError: onError) })
                     }
@@ -258,7 +262,6 @@ struct ImmersiveView: View {
         mix = queue
         items = queue.items
         showsQueue = false
-        controls.show()
         showToast("Mix 已开启，接下来自动播放 \(items.count - 1) 部相似作品")
     }
 
@@ -424,6 +427,7 @@ private struct ImmersiveSeekBarHeight: PreferenceKey {
 private struct ImmersiveModeControls: View {
     @ObservedObject var session: PlayerPresentation
     let landscape: Bool
+    let onInteraction: () -> Void
     let onPiP: () -> Void
     let onRotate: (@escaping (String) -> Void) -> Void
     @State private var modeError: String?
@@ -447,6 +451,7 @@ private struct ImmersiveModeControls: View {
 
     private func modeButton(_ name: String, _ label: String, action: @escaping () -> Void) -> some View {
         Button {
+            onInteraction()
             PeachRuntimeLogger.shared.log("随机连播点击\(label) id=\(session.item.id)",
                                           level: .info, category: "immersive", source: "ImmersiveModeControls")
             action()
@@ -465,6 +470,7 @@ private struct ImmersivePage: View {
     @Binding var controls: PlayerControlsVisibility
     @Binding var muted: Bool
     let fullscreen: Bool
+    let showsQueue: Bool
     let insets: EdgeInsets
     let onEnded: () -> Void
     let onOpenDetail: () -> Void
@@ -486,7 +492,8 @@ private struct ImmersivePage: View {
     @State private var feedbackID = UUID()
 
     init(api: PeachAPI, item: PeachItem, isActive: Bool,
-         controls: Binding<PlayerControlsVisibility>, muted: Binding<Bool>, fullscreen: Bool, insets: EdgeInsets,
+         controls: Binding<PlayerControlsVisibility>, muted: Binding<Bool>, fullscreen: Bool,
+         showsQueue: Bool, insets: EdgeInsets,
          onEnded: @escaping () -> Void, onOpenDetail: @escaping () -> Void,
          onFeedback: @escaping (String, Int, ClimaxMark?) -> Void, onAdvance: @escaping (Int) -> Void,
          onPresent: @escaping (PlayerPresentation) -> Void) {
@@ -496,6 +503,7 @@ private struct ImmersivePage: View {
         _controls = controls
         _muted = muted
         self.fullscreen = fullscreen
+        self.showsQueue = showsQueue
         self.onEnded = onEnded; self.onOpenDetail = onOpenDetail
         self.onFeedback = onFeedback; self.onAdvance = onAdvance
         let controller = PlaybackController(api: api, item: item)
@@ -524,17 +532,14 @@ private struct ImmersivePage: View {
                 }
                 if playbackActive {
                     MediaGestureOverlay(
+                        onTouchBegan: { controls.noteActivity() },
                         onTap: {
-                            guard fullscreen, !controller.isScrubbing else { return }
+                            guard controller.phase == .ready, !controller.isScrubbing else { return }
                             withAnimation(.easeInOut(duration: 0.18)) {
-                                controls.visible.toggle()
-                                controls.noteActivity()
+                                controls.toggle()
                             }
                         },
-                        onDoubleTap: {
-                            if fullscreen { controls.noteActivity() }
-                            showGesture(controller.doubleTap(at: Double($0)))
-                        },
+                        onDoubleTap: { showGesture(controller.doubleTap(at: Double($0))) },
                         onSeekChanged: { dx in
                             let target = SwipeSeekSensitivity.targetTime(
                                 origin: seekOrigin,
@@ -558,16 +563,16 @@ private struct ImmersivePage: View {
                                 backwardCoefficient: preferences.swipeSeekBackward
                             )
                             controller.endScrubbing(at: target)
-                            if fullscreen { controls.show() }
+                            controls.show()
                         },
                         onSeekBegan: {
                             seekOrigin = controller.currentTime
                             controller.beginScrubbing()
-                            if fullscreen { controls.show() }
+                            controls.show()
                         },
                         onSeekCancelled: {
                             controller.cancelScrubbing()
-                            if fullscreen { controls.show() }
+                            controls.show()
                         },
                         onHoldBegan: { controller.beginBoost() }, onHoldEnded: { controller.endBoost() },
                         allowsPaging: true,
@@ -604,7 +609,7 @@ private struct ImmersivePage: View {
                     Text(gestureFeedback).font(.headline).foregroundStyle(.white)
                         .padding(16).background(.black.opacity(0.5), in: Capsule()).allowsHitTesting(false)
                 }
-                if !fullscreen {
+                if !fullscreen, controls.visible {
                     VStack(spacing: 0) {
                         Spacer()
                         HStack(alignment: .bottom, spacing: 14) {
@@ -618,7 +623,10 @@ private struct ImmersivePage: View {
                             }
                             Spacer(minLength: 8)
                             VStack(spacing: 14) {
-                                Button { controller.setMuted(!controller.isMuted) } label: {
+                                Button {
+                                    controls.noteActivity()
+                                    controller.setMuted(!controller.isMuted)
+                                } label: {
                                     Image(systemName: controller.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
                                         .frame(width: 44, height: 36).foregroundStyle(.white)
                                 }.accessibilityLabel(controller.isMuted ? "打开声音" : "静音")
@@ -633,7 +641,8 @@ private struct ImmersivePage: View {
                             // The interactive buttons live outside the paging/gesture layer.
                             Color.clear.frame(height: 44).allowsHitTesting(false)
                             PlaybackSeekBar(controller: controller, api: api, item: item,
-                                            usesLocalSeekThumbnails: true, marks: marks)
+                                            usesLocalSeekThumbnails: true, marks: marks,
+                                            onInteraction: { controls.noteActivity() })
                                 .background(GeometryReader { bar in
                                     Color.clear.preference(key: ImmersiveSeekBarHeight.self, value: bar.size.height)
                                 })
@@ -646,6 +655,11 @@ private struct ImmersivePage: View {
                     .zIndex(1)
                 }
             }
+        }
+        .autoHidePlayerControls($controls, model: controller,
+                                active: playbackActive && !showsQueue && level == nil)
+        .onChange(of: controller.phase) { _, phase in
+            if isActive && phase != .ready { controls.show() }
         }
         .task(id: playbackActive) {
             level = nil
@@ -685,6 +699,7 @@ private struct ImmersivePage: View {
     private func feedbackButton(kind: String, icon: String, active: Bool, activeColor: Color = PeachTheme.coral, count: Int?) -> some View {
         Button {
             guard !busy else { return }
+            controls.noteActivity()
             busy = true
             let position = controller.climaxPosition
             Task {

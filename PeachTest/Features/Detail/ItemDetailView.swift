@@ -29,17 +29,21 @@ struct ItemDetailView: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    hero
-                    metadata
-                    SimilarWorks(item: current, api: api) { entries in
-                        playback = .regular(item: current, api: api, queue: .mix(start: current, entries: entries))
+            GeometryReader { viewport in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 22) {
+                        // Start filmstrip prefetch on entry even with a long title.
+                        VStack(alignment: .leading, spacing: 22) {
+                            overview(width: viewport.size.width)
+                            metadata
+                        }
+                        SimilarWorks(item: current, api: api) { entries in
+                            playback = .regular(item: current, api: api, queue: .mix(start: current, entries: entries))
+                        }
+                        .padding(.horizontal, 20)
                     }
-                    .padding(.horizontal, 20)
-                    .padding(.top, 22)
+                    .padding(.bottom, 110)
                 }
-                .padding(.bottom, 110)
             }
             .background(PeachTheme.background.ignoresSafeArea())
 
@@ -83,6 +87,31 @@ struct ItemDetailView: View {
         return api.coverURL(code: current.coverKey.isEmpty ? current.displayNumber : current.coverKey)
     }
 
+    @ViewBuilder
+    private func overview(width: CGFloat) -> some View {
+        // Leave at least 288 pt per column after the side insets and gap.
+        if width >= 640 {
+            HStack(alignment: .top, spacing: 22) {
+                VStack(spacing: 22) {
+                    hero.clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    specifications
+                }
+                .frame(minWidth: 0, maxWidth: .infinity)
+
+                summary(showSpecifications: false)
+                    .frame(minWidth: 0, maxWidth: .infinity)
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 16)
+        } else {
+            VStack(spacing: 0) {
+                hero
+                summary(showSpecifications: true)
+                    .padding(.horizontal, 20)
+            }
+        }
+    }
+
     private var hero: some View {
         ZStack(alignment: .bottom) {
             RemoteImage(url: coverURL, sfwRadius: 10)
@@ -110,7 +139,19 @@ struct ItemDetailView: View {
         }
     }
 
-    private var metadata: some View {
+    private var specifications: some View {
+        HStack(spacing: 0) {
+            spec("时长", current.durationText)
+            divider
+            spec("画质", current.resolution ?? "未知")
+            divider
+            spec("大小", current.sizeText ?? "未知")
+        }
+        .padding(.vertical, 14)
+        .background(PeachTheme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    private func summary(showSpecifications: Bool) -> some View {
         VStack(alignment: .leading, spacing: 22) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
@@ -140,15 +181,7 @@ struct ItemDetailView: View {
                 }
             }
 
-            HStack(spacing: 0) {
-                spec("时长", current.durationText)
-                divider
-                spec("画质", current.resolution ?? "未知")
-                divider
-                spec("大小", current.sizeText ?? "未知")
-            }
-            .padding(.vertical, 14)
-            .background(PeachTheme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            if showSpecifications { specifications }
 
             ratingRow
             actionRow
@@ -175,7 +208,11 @@ struct ItemDetailView: View {
             .buttonStyle(.plain)
             .disabled(busy)
             .accessibilityIdentifier("detail.climax")
+        }
+    }
 
+    private var metadata: some View {
+        VStack(alignment: .leading, spacing: 22) {
             PreviewFilmstrip(api: api, item: current, playbackPresented: playback != nil)
 
             if !current.performers.isEmpty {

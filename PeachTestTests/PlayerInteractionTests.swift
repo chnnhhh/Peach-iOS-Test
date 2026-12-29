@@ -2,6 +2,41 @@ import XCTest
 @testable import PeachTestCore
 
 final class PlayerInteractionTests: XCTestCase {
+    func testSingleTapsHideAndRevealControlsWithAFreshDeadline() throws {
+        var controls = PlayerControlsVisibility()
+        func token() -> Int? {
+            controls.autoHideToken(active: true, ready: true, interacting: false)
+        }
+        XCTAssertEqual(PlayerControlsVisibility.idleDelay, .seconds(5))
+        let initial = try XCTUnwrap(token())
+        controls.toggle()
+        XCTAssertFalse(controls.visible)
+        XCTAssertNil(token())
+        controls.toggle()
+        controls.autoHide(ifCurrent: initial)
+        XCTAssertTrue(controls.visible)
+
+        let afterReveal = try XCTUnwrap(token())
+        controls.noteActivity()
+        controls.autoHide(ifCurrent: afterReveal)
+        XCTAssertTrue(controls.visible)
+        controls.autoHide(ifCurrent: try XCTUnwrap(token()))
+        XCTAssertFalse(controls.visible)
+        XCTAssertNil(token())
+    }
+
+    func testAutoHideWaitsForAnActiveReadyIdlePage() throws {
+        var controls = PlayerControlsVisibility()
+        XCTAssertNil(controls.autoHideToken(active: false, ready: true, interacting: false))
+        XCTAssertNil(controls.autoHideToken(active: true, ready: false, interacting: false))
+        XCTAssertNil(controls.autoHideToken(active: true, ready: true, interacting: true))
+        let beforeScrub = try XCTUnwrap(controls.autoHideToken(active: true, ready: true, interacting: false))
+        controls.show()
+        controls.autoHide(ifCurrent: beforeScrub)
+        XCTAssertTrue(controls.visible)
+        XCTAssertNotNil(controls.autoHideToken(active: true, ready: true, interacting: false))
+    }
+
     func testDemuxSelectionForRemoteUHDMatroska() throws {
         func prefersAVFormat(_ name: String, _ width: Int, _ height: Int) throws -> Bool {
             let data = Data(#"{"id":1,"name":"\#(name)","width":\#(width),"height":\#(height)}"#.utf8)

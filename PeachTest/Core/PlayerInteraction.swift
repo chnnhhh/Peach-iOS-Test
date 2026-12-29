@@ -1,5 +1,33 @@
 import Foundation
 
+/// Layout changes where controls are drawn, never whether they can be hidden.
+struct PlayerControlsVisibility {
+    static let idleDelay: Duration = .seconds(5)
+    private(set) var visible = true
+    private var activity = 0
+
+    mutating func noteActivity() { activity &+= 1 }
+
+    mutating func show() {
+        visible = true
+        noteActivity()
+    }
+
+    mutating func toggle() {
+        visible.toggle()
+        noteActivity()
+    }
+
+    func autoHideToken(active: Bool, ready: Bool, interacting: Bool) -> Int? {
+        visible && active && ready && !interacting ? activity : nil
+    }
+
+    mutating func autoHide(ifCurrent token: Int) {
+        guard token == activity else { return }
+        visible = false
+    }
+}
+
 /// Decide once at the start of a pan. Moving across the screen never switches controls.
 enum PlayerPan: Equatable {
     case seek, brightness, volume, dismiss

@@ -17,6 +17,7 @@ struct PlayerLevel {
 
 /// All coordinates are local to the video surface, including after rotation.
 struct MediaGestureOverlay: UIViewRepresentable {
+    var onTouchBegan: () -> Void = {}
     var onTap: () -> Void
     var onDoubleTap: (CGFloat) -> Void
     var onSeekChanged: (CGFloat) -> Void
@@ -65,6 +66,12 @@ final class GestureView: UIView, UIGestureRecognizerDelegate {
     private var initialLevel = 0.0
     private var originalBrightness: CGFloat?
     private var volumeView: MPVolumeView?
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        // Reset the idle timer before single-tap recognition waits for a possible double tap.
+        coordinator?.parent.onTouchBegan()
+        super.touchesBegan(touches, with: event)
+    }
 
     override func willMove(toWindow newWindow: UIWindow?) {
         if newWindow == nil, let originalBrightness {

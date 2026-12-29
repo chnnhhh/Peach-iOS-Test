@@ -1,14 +1,22 @@
 import SwiftUI
 
-struct PlayerControlsVisibility {
-    var visible = true
-    private(set) var activity = 0
-
-    mutating func noteActivity() { activity &+= 1 }
-
-    mutating func show() {
-        visible = true
-        noteActivity()
+extension View {
+    /// Attach to the video page, which stays mounted while its controls are hidden.
+    func autoHidePlayerControls(_ controls: Binding<PlayerControlsVisibility>,
+                                model: PlaybackController, active: Bool) -> some View {
+        let token = controls.wrappedValue.autoHideToken(
+            active: active, ready: model.phase == .ready,
+            interacting: model.isScrubbing || model.isBoosting
+        )
+        return task(id: token) {
+            guard let token else { return }
+            do { try await Task.sleep(for: PlayerControlsVisibility.idleDelay) }
+            catch { return }
+            guard !Task.isCancelled, model.phase == .ready, !model.isScrubbing, !model.isBoosting else { return }
+            withAnimation(.easeInOut(duration: 0.18)) {
+                controls.wrappedValue.autoHide(ifCurrent: token)
+            }
+        }
     }
 }
 
@@ -18,11 +26,9 @@ struct PlayerControls: View {
     @ObservedObject var model: PlaybackController
     @ObservedObject var orientation: PlaybackOrientation
     @Binding var visibility: PlayerControlsVisibility
-    @Environment(\.scenePhase) private var scenePhase
     let fullscreen: Bool
     var preserveOnExit = false
     var queue: PlayerQueueActions?
-    var keepVisibleDuringWallScrub = false
     var pausesFullscreenPlaybackWhileDragging = false
     let marks: [ClimaxMark]
     let feedbackBusy: Bool
@@ -33,36 +39,15 @@ struct PlayerControls: View {
 
     private var item: PeachItem { session.item }
     private var api: PeachAPI { session.api }
-    private var interacting: Bool { model.isScrubbing || model.isBoosting }
-
-    private var showsChrome: Bool {
-        if preserveOnExit { return visibility.visible || keepVisibleDuringWallScrub }
-        return !fullscreen || visibility.visible || model.isScrubbing
-    }
-
-    private var hideAfterActivity: Int? {
-        guard fullscreen, visibility.visible, !interacting, scenePhase == .active else { return nil }
-        return visibility.activity
-    }
 
     var body: some View {
-        let activity = hideAfterActivity
-        Group {
-            if showsChrome {
-                chrome.transition(.opacity)
-            }
-        }
-        .task(id: activity) {
-            guard let activity else { return }
-            do { try await Task.sleep(for: .seconds(5)) }
-            catch { return }
-            guard !Task.isCancelled, visibility.activity == activity, !interacting else { return }
-            withAnimation(.easeInOut(duration: 0.18)) { visibility.visible = false }
+        if visibility.visible || model.isScrubbing || model.phase != .ready {
+            chrome.transition(.opacity)
         }
     }
 
     private func interaction() {
-        if fullscreen { visibility.show() }
+        visibility.show()
     }
 
     private var chrome: some View {

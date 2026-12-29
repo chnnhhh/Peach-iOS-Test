@@ -193,7 +193,6 @@ private struct PlayerPage: View {
             }
             PlayerControls(session: session, model: model, orientation: orientation, visibility: $controls,
                            fullscreen: fullscreen, preserveOnExit: preserveOnExit, queue: queue,
-                           keepVisibleDuringWallScrub: screenScrubOrigin != nil,
                            marks: marks, feedbackBusy: feedbackBusy, onClose: closePlayer,
                            onRecord: {
                                let position = model.climaxPosition
@@ -205,6 +204,8 @@ private struct PlayerPage: View {
                 .opacity(showsQueue ? 0 : 1)
                 .offset(y: dismissOffset)
         }
+        .autoHidePlayerControls($controls, model: model,
+                                active: scenePhase == .active && !showsQueue && level == nil && dismissOffset == 0)
         .overlay(alignment: .bottom) {
             if let toast { ToastBar(message: toast, undo: undoAction).padding(20) }
         }
@@ -242,10 +243,6 @@ private struct PlayerPage: View {
         .onChange(of: showsQueue) { _, open in
             if !open { controls.show() }
         }
-        .onChange(of: model.isPlaying) { _, playing in
-            guard preserveOnExit, playing else { return }
-            withAnimation(.easeInOut(duration: 0.2)) { controls.visible = false }
-        }
     }
 
     private var screenGestures: some View {
@@ -270,6 +267,7 @@ private struct PlayerPage: View {
             )
         }
         var overlay = MediaGestureOverlay(
+            onTouchBegan: { controls.noteActivity() },
             onTap: { toggleControls() },
             onDoubleTap: { fraction in showGesture(model.doubleTap(at: Double(fraction))) },
             onSeekChanged: { dx in
@@ -279,7 +277,7 @@ private struct PlayerPage: View {
                 guard let origin = screenScrubOrigin else { return }
                 screenScrubOrigin = nil
                 model.endScrubbing(at: timeForDrag(dx, origin))
-                if fullscreen { controls.show() }
+                controls.show()
             },
             allowsHorizontalSeek: session.allowsScreenScrubbing && model.phase == .ready && model.duration > 0,
             onSeekBegan: {
@@ -288,13 +286,13 @@ private struct PlayerPage: View {
                 screenScrubOrigin = model.currentTime
                 model.beginScrubbing(pausesPlayback: preserveOnExit)
                 model.previewSeek(model.currentTime)
-                if fullscreen { controls.show() }
+                controls.show()
             },
             onSeekCancelled: {
                 guard screenScrubOrigin != nil else { return }
                 screenScrubOrigin = nil
                 model.cancelScrubbing()
-                if fullscreen { controls.show() }
+                controls.show()
             },
             onHoldBegan: { resetTapSequence(); model.beginBoost() }, onHoldEnded: { model.endBoost() },
             allowsDownwardDismiss: !preserveOnExit && !orientation.landscape && verticalSizeClass != .compact,
@@ -362,11 +360,9 @@ private struct PlayerPage: View {
                 toggleControls()
             }
         case .togglePlayback:
-            if fullscreen { controls.noteActivity() }
             model.togglePlayback()
             showPlaybackFeedback(.toggle)
         case .seek(let offset, let startsSequence):
-            if fullscreen { controls.noteActivity() }
             if startsSequence { skipAnchor = model.currentTime }
             // Seek callbacks may still be reporting the old position during rapid taps.
             model.seek(to: skipAnchor + offset, interactive: true)
@@ -382,10 +378,9 @@ private struct PlayerPage: View {
     }
 
     private func toggleControls() {
-        guard fullscreen || preserveOnExit else { return }
+        guard model.phase == .ready, !model.isScrubbing else { return }
         withAnimation(.easeInOut(duration: 0.18)) {
-            controls.visible.toggle()
-            controls.noteActivity()
+            controls.toggle()
         }
     }
 
