@@ -17,6 +17,22 @@ struct AccountHubView: View {
                     Label("SFW 模式", systemImage: preferences.sfw ? "eye.slash.fill" : "eye")
                 }
                 .accessibilityIdentifier("account.sfw")
+                NavigationLink(value: AccountRoute.accentColor) {
+                    HStack(spacing: 10) {
+                        Label("主色调", systemImage: "paintpalette")
+                        Spacer()
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(preferences.accentPalette.color)
+                                .frame(width: 14, height: 14)
+                                .overlay(Circle().stroke(.white.opacity(0.28), lineWidth: 0.8))
+                            Text(preferences.accentPalette.name)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .accessibilityIdentifier("account.accentColor")
                 NavigationLink(value: AccountRoute.playbackGestures) {
                     HStack {
                         Label("播放手势", systemImage: "hand.draw")
@@ -28,7 +44,7 @@ struct AccountHubView: View {
                 }
                 .accessibilityIdentifier("account.playbackGestures")
             } footer: {
-                Text("SFW 模式会模糊封面、头像和预览。点击「播放手势」可分别调节左右滑动快进/快退灵敏度。")
+                Text("SFW 模式会模糊封面、头像和预览。点击「主色调」可即时切换全局主题色，点击「播放手势」可分别调节左右滑动灵敏度。")
             }
             Section("个人记录") {
                 NavigationLink(value: AccountRoute.savedFilters) {
@@ -473,6 +489,170 @@ struct PlaybackGesturesView: View {
             .accessibilityIdentifier(identifier + ".slider")
         }
         .padding(.vertical, 2)
+    }
+}
+
+struct AccentColorPickerView: View {
+    @EnvironmentObject private var preferences: Preferences
+
+    private var selected: PeachAccentPalette { preferences.accentPalette }
+    private var isDefault: Bool { selected.id == PeachAccentPalette.defaultID }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                previewCard
+
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        Text("预设主色调")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white.opacity(0.45))
+                            .tracking(0.6)
+                        Spacer()
+                        Text("\(PeachAccentPalette.presets.count) 种 · 点选立即生效")
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(0.42))
+                    }
+
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 82), spacing: 12)], spacing: 12) {
+                        ForEach(PeachAccentPalette.presets) { preset in
+                            swatch(preset)
+                        }
+                    }
+                }
+
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        preferences.accentColorID = PeachAccentPalette.defaultID
+                    }
+                } label: {
+                    Text("恢复默认（\(PeachAccentPalette.default.name)）")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(isDefault ? .white.opacity(0.35) : PeachTheme.coral)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 46)
+                        .background(PeachTheme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .stroke(PeachTheme.line)
+                        )
+                }
+                .buttonStyle(.plain)
+                .disabled(isDefault)
+                .accessibilityIdentifier("accent.reset")
+            }
+            .padding(20)
+            .padding(.bottom, 40)
+        }
+        .background(PeachTheme.background.ignoresSafeArea())
+        .navigationTitle("主色调")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(PeachTheme.background, for: .navigationBar)
+        .toolbarColorScheme(.dark, for: .navigationBar)
+        .duoRightBackButton()
+    }
+
+    private var previewCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 8) {
+                Text("当前色调")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.45))
+                Spacer()
+                Text(selected.name)
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(PeachTheme.onCoral)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(PeachTheme.coral, in: Capsule())
+            }
+
+            // Preview of the redesigned play progress capsule & active glass button.
+            HStack(spacing: 10) {
+                ZStack(alignment: .leading) {
+                    Capsule().fill(PeachTheme.coralSoft)
+                    GeometryReader { geo in
+                        PeachTheme.coralDeep
+                            .frame(width: geo.size.width * 0.42)
+                    }
+                    HStack(spacing: 8) {
+                        Image(systemName: "play.fill").font(.subheadline.weight(.bold))
+                        Text("继续播放 36:10").font(.subheadline.weight(.bold).monospacedDigit())
+                        Spacer(minLength: 4)
+                        Text("已播 3 次")
+                            .font(.caption2.weight(.semibold).monospacedDigit())
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(PeachTheme.onCoral.opacity(0.12), in: Capsule())
+                    }
+                    .foregroundStyle(PeachTheme.onCoral)
+                    .padding(.horizontal, 14)
+                }
+                .frame(height: 44)
+                .clipShape(Capsule())
+
+                Image(systemName: "heart.fill")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(PeachTheme.coral)
+                    .frame(width: 44, height: 44)
+                    .background(PeachTheme.coral.opacity(0.18), in: Circle())
+                    .overlay(Circle().stroke(PeachTheme.coral.opacity(0.42), lineWidth: 1))
+            }
+
+            ProgressView(value: 0.62)
+                .tint(PeachTheme.coral)
+        }
+        .padding(16)
+        .background(PeachTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(PeachTheme.coral.opacity(0.28), lineWidth: 1)
+        )
+    }
+
+    private func swatch(_ preset: PeachAccentPalette) -> some View {
+        let active = preset.id == selected.id
+        return Button {
+            withAnimation(.easeInOut(duration: 0.18)) {
+                preferences.accentColorID = preset.id
+            }
+        } label: {
+            VStack(spacing: 8) {
+                ZStack {
+                    Circle()
+                        .fill(preset.color)
+                        .frame(width: 42, height: 42)
+                        .overlay(
+                            Circle().stroke(.white.opacity(active ? 0.5 : 0.16), lineWidth: active ? 2 : 1)
+                        )
+                        .shadow(color: active ? preset.color.opacity(0.45) : .clear, radius: 10, y: 3)
+                    if active {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(preset.onAccent)
+                    }
+                }
+                Text(preset.name)
+                    .font(.caption.weight(active ? .semibold : .medium))
+                    .foregroundStyle(active ? .white : .white.opacity(0.68))
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 12)
+            .background(
+                active ? preset.color.opacity(0.14) : PeachTheme.surface,
+                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(active ? preset.color.opacity(0.65) : PeachTheme.line, lineWidth: active ? 1.5 : 1)
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(preset.name)
+        .accessibilityAddTraits(active ? .isSelected : [])
+        .accessibilityIdentifier("accent.swatch.\(preset.id)")
     }
 }
 

@@ -122,6 +122,7 @@ struct LibraryRootView: View {
                 case .playlists: PlaylistsView(api: api)
                 case .logs: AppLogsView()
                 case .playbackGestures: PlaybackGesturesView()
+                case .accentColor: AccentColorPickerView()
                 }
             }
             .navigationDestination(for: PeachItem.self) { item in
@@ -669,4 +670,5 @@ enum AccountRoute: Hashable {
     case playlists
     case logs
     case playbackGestures
+    case accentColor
 }

@@ -149,12 +149,3 @@ struct PeachMark: View {
         .shadow(color: PeachTheme.coral.opacity(0.3), radius: 22, y: 10)
     }
 }
-
-enum PeachTheme {
-    static let background = Color(red: 0.055, green: 0.052, blue: 0.05)
-    static let surface = Color(red: 0.095, green: 0.09, blue: 0.085)
-    static let field = Color(red: 0.12, green: 0.115, blue: 0.11)
-    static let coral = Color(red: 0.965, green: 0.478, blue: 0.42)
-    static let amber = Color(red: 0.98, green: 0.72, blue: 0.42)
-    static let line = Color.white.opacity(0.08)
-}

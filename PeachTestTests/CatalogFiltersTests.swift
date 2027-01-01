@@ -157,6 +157,25 @@ final class CatalogFiltersTests: XCTestCase {
         XCTAssertEqual(facets.years.first?.key, "none")
     }
 
+    func testRatingEntityRouteFiltersByStarAndPreservesScopeOnTagSelection() throws {
+        let route = EntityRoute(kind: "rating", name: "5")
+        let params = try query(route.filter)
+        let data = Data(try XCTUnwrap(params["column_filters"]).utf8)
+        let columns = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? NSDictionary)
+        XCTAssertEqual(columns, ["rating": ["5"]] as NSDictionary)
+        XCTAssertNil(params["tag"])
+
+        let scoped = route.selectingTag("剧情")
+        XCTAssertEqual(scoped.kind, "rating")
+        XCTAssertEqual(scoped.name, "5")
+        XCTAssertEqual(scoped.tag, "剧情")
+        let scopedParams = try query(scoped.filter)
+        XCTAssertEqual(scopedParams["tag"], "剧情")
+        let scopedData = Data(try XCTUnwrap(scopedParams["column_filters"]).utf8)
+        let scopedColumns = try XCTUnwrap(JSONSerialization.jsonObject(with: scopedData) as? NSDictionary)
+        XCTAssertEqual(scopedColumns, ["rating": ["5"]] as NSDictionary)
+    }
+
     func testOnlySuccessfulPersonalWritesInvalidateLists() async throws {
         let failing = api("failure.invalid")
         do {

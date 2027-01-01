@@ -14,6 +14,7 @@ final class Preferences: ObservableObject {
         static let seekSeconds = "peach.seek.seconds"
         static let swipeSeekForward = "peach.swipeSeek.forward"
         static let swipeSeekBackward = "peach.swipeSeek.backward"
+        static let accentColorID = "peach.accent.color"
     }
 
     @Published var sfw: Bool {
@@ -45,6 +46,18 @@ final class Preferences: ObservableObject {
             defaults.set(clamped, forKey: Key.swipeSeekBackward)
         }
     }
+    @Published var accentColorID: String {
+        didSet {
+            let resolved = PeachAccentPalette.resolve(accentColorID)
+            if resolved.id != accentColorID { accentColorID = resolved.id; return }
+            defaults.set(resolved.id, forKey: Key.accentColorID)
+            PeachThemeStore.shared.palette = resolved
+        }
+    }
+
+    var accentPalette: PeachAccentPalette {
+        PeachAccentPalette.resolve(accentColorID)
+    }
 
     private let defaults = UserDefaults.standard
 
@@ -63,5 +76,8 @@ final class Preferences: ObservableObject {
         swipeSeekForward = SwipeSeekSensitivity.clamped(forward ?? SwipeSeekSensitivity.defaultCoefficient)
         let backward = defaults.object(forKey: Key.swipeSeekBackward) as? Int
         swipeSeekBackward = SwipeSeekSensitivity.clamped(backward ?? SwipeSeekSensitivity.defaultCoefficient)
+        let savedAccent = PeachAccentPalette.resolve(defaults.string(forKey: Key.accentColorID))
+        accentColorID = savedAccent.id
+        PeachThemeStore.shared.palette = savedAccent
     }
 }

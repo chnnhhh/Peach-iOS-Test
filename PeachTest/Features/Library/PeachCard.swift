@@ -12,6 +12,15 @@ struct PeachCard: View {
         return api.coverURL(code: item.coverKey.isEmpty ? item.displayNumber : item.coverKey)
     }
 
+    private var hasStatusBadges: Bool {
+        item.ratingStars > 0
+            || item.oCount > 0
+            || item.liked
+            || item.watchLater
+            || item.feedback == "seen"
+            || item.feedback == "dislike"
+    }
+
     var body: some View {
         if density == .big, portrait {
             portraitCard
@@ -34,6 +43,9 @@ struct PeachCard: View {
                             value: previewing ? [item.id: geometry.frame(in: .named("libraryViewport"))] : [:]
                         )
                     })
+                    .overlay(alignment: .bottom) {
+                        progressBar(height: 3)
+                    }
                     .clipShape(RoundedRectangle(cornerRadius: 14))
                 if previewing {
                     HStack(spacing: 5) {
@@ -56,8 +68,11 @@ struct PeachCard: View {
                     .font(.system(size: 16)).foregroundStyle(.white.opacity(0.85))
                     .padding(8).background(.black.opacity(0.4), in: RoundedRectangle(cornerRadius: 10))
                     .padding(8).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                statusBadges.padding(8)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                if hasStatusBadges {
+                    statusBadgePill(compact: false)
+                        .padding(8)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                }
             }
             HStack(alignment: .top, spacing: 10) {
                 if let actor = item.performerRefs.first, actor.hasImage == true {
@@ -107,28 +122,33 @@ struct PeachCard: View {
 
     private var bigCard: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ZStack(alignment: .bottomLeading) {
-                RemoteImage(url: coverURL)
-                    .aspectRatio(16 / 10, contentMode: .fit)
-                    .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
-
-                LinearGradient(colors: [.clear, .black.opacity(0.55)], startPoint: .center, endPoint: .bottom)
-                    .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
-
-                statusBadges
-                    .padding(8)
-
-                HStack(spacing: 5) {
-                    Image(systemName: "play.fill").font(.system(size: 9))
-                    Text(item.durationText).font(.caption2.monospacedDigit().weight(.medium))
+            RemoteImage(url: coverURL)
+                .aspectRatio(16 / 10, contentMode: .fit)
+                .overlay {
+                    LinearGradient(colors: [.clear, .black.opacity(0.55)], startPoint: .center, endPoint: .bottom)
+                        .allowsHitTesting(false)
                 }
-                .foregroundStyle(.white.opacity(0.92))
-                .padding(.horizontal, 7)
-                .padding(.vertical, 4)
-                .background(.black.opacity(0.45), in: Capsule())
-                .padding(8)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-            }
+                .overlay(alignment: .topTrailing) {
+                    if hasStatusBadges {
+                        statusBadgePill(compact: true)
+                            .padding(6)
+                    }
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "play.fill").font(.system(size: 8))
+                        Text(item.durationText).font(.caption2.monospacedDigit().weight(.medium))
+                    }
+                    .foregroundStyle(.white.opacity(0.92))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3.5)
+                    .background(.black.opacity(0.52), in: Capsule())
+                    .padding(7)
+                }
+                .overlay(alignment: .bottom) {
+                    progressBar(height: 2.5)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
 
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 6) {
@@ -172,31 +192,18 @@ struct PeachCard: View {
 
     private var denseCard: some View {
         VStack(alignment: .leading, spacing: 5) {
-            ZStack(alignment: .bottom) {
-                RemoteImage(url: coverURL)
-                    .aspectRatio(16 / 10, contentMode: .fit)
-                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                if item.progress > 0 {
-                    Rectangle()
-                        .fill(PeachTheme.coral)
-                        .frame(height: 2)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .scaleEffect(x: CGFloat(item.progress), anchor: .leading)
-                        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                }
-                if item.watchLater || item.liked || item.oCount > 0 {
-                    HStack(spacing: 3) {
-                        if item.watchLater { Image(systemName: "bookmark.fill").foregroundStyle(.white.opacity(0.92)) }
-                        if item.liked { Image(systemName: "heart.fill").foregroundStyle(PeachTheme.coral) }
-                        if item.oCount > 0 { Image(systemName: "flame.fill").foregroundStyle(PeachTheme.amber) }
+            RemoteImage(url: coverURL)
+                .aspectRatio(16 / 10, contentMode: .fit)
+                .overlay(alignment: .topTrailing) {
+                    if hasStatusBadges {
+                        statusBadgePill(compact: true)
+                            .padding(5)
                     }
-                    .font(.system(size: 7, weight: .bold))
-                    .padding(4)
-                    .background(.black.opacity(0.45), in: Capsule())
-                    .padding(4)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                 }
-            }
+                .overlay(alignment: .bottom) {
+                    progressBar(height: 2.5)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
             Text(item.displayNumber.isEmpty ? item.title : item.displayNumber)
                 .font(.system(size: 10, weight: .semibold).monospaced())
                 .foregroundStyle(.white.opacity(0.82))
@@ -212,25 +219,64 @@ struct PeachCard: View {
         .accessibilityIdentifier("library.card.\(item.id)")
     }
 
-    private var statusBadges: some View {
-        HStack(spacing: 4) {
-            if item.watchLater {
-                badge("bookmark.fill", color: .white)
+    @ViewBuilder
+    private func progressBar(height: CGFloat) -> some View {
+        if item.progress > 0 {
+            ZStack(alignment: .leading) {
+                Rectangle().fill(.white.opacity(0.22))
+                Rectangle()
+                    .fill(PeachTheme.coral)
+                    .scaleEffect(x: CGFloat(min(max(item.progress, 0), 1)), anchor: .leading)
             }
-            if item.liked {
-                badge("heart.fill", color: PeachTheme.coral)
-            }
-            if item.oCount > 0 {
-                badge("flame.fill", color: PeachTheme.amber)
-            }
+            .frame(height: height)
+            .allowsHitTesting(false)
         }
     }
 
-    private func badge(_ name: String, color: Color) -> some View {
-        Image(systemName: name)
-            .font(.system(size: 9, weight: .bold))
-            .foregroundStyle(color)
-            .padding(5)
-            .background(.black.opacity(0.5), in: Circle())
+    private func statusBadgePill(compact: Bool) -> some View {
+        let iconSize: CGFloat = compact ? 8.5 : 10
+        let textSize: CGFloat = compact ? 8.5 : 10
+        let spacing: CGFloat = compact ? 4.5 : 6
+        return HStack(spacing: spacing) {
+            if item.ratingStars > 0 {
+                HStack(spacing: 1.5) {
+                    Image(systemName: "star.fill")
+                    Text("\(item.ratingStars)").monospacedDigit()
+                }
+                .foregroundStyle(PeachTheme.amber)
+            }
+            if item.oCount > 0 {
+                HStack(spacing: 1.5) {
+                    Image(systemName: "flame.fill")
+                    if item.oCount > 1 {
+                        Text("\(item.oCount)").monospacedDigit()
+                    }
+                }
+                .foregroundStyle(PeachTheme.amber)
+            }
+            if item.liked {
+                Image(systemName: "heart.fill")
+                    .foregroundStyle(PeachTheme.coral)
+            }
+            if item.watchLater {
+                Image(systemName: "bookmark.fill")
+                    .foregroundStyle(.white.opacity(0.95))
+            }
+            if item.feedback == "seen" {
+                Image(systemName: "eye.fill")
+                    .foregroundStyle(.white.opacity(0.86))
+            }
+            if item.feedback == "dislike" {
+                Image(systemName: "hand.thumbsdown.fill")
+                    .foregroundStyle(Color(red: 0.94, green: 0.44, blue: 0.48))
+            }
+        }
+        .font(.system(size: iconSize, weight: .bold))
+        .lineLimit(1)
+        .padding(.horizontal, compact ? 6 : 8)
+        .padding(.vertical, compact ? 3.5 : 4.5)
+        .background(.black.opacity(0.64), in: Capsule())
+        .overlay(Capsule().stroke(.white.opacity(0.14), lineWidth: 0.6))
+        .environment(\.font, .system(size: textSize, weight: .bold))
     }
 }

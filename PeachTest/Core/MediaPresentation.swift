@@ -49,6 +49,7 @@ struct EntityRoute: Hashable {
         case "tag": filter.tag = name
         case "series": filter.series = name
         case "creator": filter.creator = name
+        case "rating": filter.advanced.ratings = [name]
         default: break
         }
         if EntityKind.canonical(kind) != "tag" { filter.tag = tag }
@@ -57,7 +58,7 @@ struct EntityRoute: Hashable {
 
     func selectingTag(_ name: String) -> EntityRoute {
         switch EntityKind.canonical(kind) {
-        case "performer", "studio", "series", "creator":
+        case "performer", "studio", "series", "creator", "rating":
             return EntityRoute(kind: kind, name: self.name, tag: name)
         default:
             return EntityRoute(kind: "tag", name: name)

@@ -21,6 +21,7 @@ struct PeachTestApp: App {
                 .environmentObject(preferences)
                 .environmentObject(offlinePreviews)
                 .environmentObject(seekPreviews)
+                .tint(preferences.accentPalette.color)
                 .onChange(of: session.api?.baseURL, initial: true) { _, _ in
                     seekPreviews.setAPI(session.api)
                     if let api = session.api {
@@ -53,6 +54,7 @@ struct PeachTestApp: App {
                 .fullScreenCover(item: $playback.restored) { session in
                     PlayerView(session: session)
                         .environmentObject(preferences)
+                        .tint(preferences.accentPalette.color)
                 }
         }
     }
